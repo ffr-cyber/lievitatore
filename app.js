@@ -41,7 +41,7 @@ const OUT_TXT = { ok: 'pronto al punto giusto', troppo_avanti: 'troppo avanti', 
 const PH_COL = [null, '#8a8a8a', '#2c8a57', '#e0a31a', '#c98a2b', '#d9731a', '#d03b3b'];
 
 // ------------------------------------------------------------------ grafici
-let chTemp, chGrow, chCmp, chCmpT, chAdv;
+let chTemp, chSt, chGrow, chCmp, chCmpT, chAdv;
 const themeSync = () => { Chart.defaults.color = css('--muted'); Chart.defaults.borderColor = css('--line'); Chart.defaults.font.family = 'system-ui, sans-serif'; };
 const baseOpts = (xTitle) => ({ parsing: false, animation: false, responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
   elements: { point: { radius: 0 }, line: { borderWidth: 2, tension: 0.15 } }, plugins: { legend: { labels: { boxWidth: 12 } } },
@@ -61,22 +61,25 @@ function makeCharts() {
   themeSync();
   const o = baseOpts(); o.scales.x.ticks = { callback: (v) => fmtClock(v), maxTicksLimit: 6 };
   o.scales.y = { title: { display: true, text: '°C' } };
-  o.scales.y2 = { position: 'right', min: -1.6, max: 1.6, grid: { drawOnChartArea: false },
-    ticks: { stepSize: 1, callback: (v) => (v === 1 ? 'Caldo' : v === 0 ? 'off' : v === -1 ? 'Freddo' : '') } };
-  o.plugins.tooltip = { callbacks: { title: (it) => fmtDT(it[0].parsed.x) } };
+  o.plugins.tooltip = { callbacks: { title: (it) => fmtDT(it[0].parsed.x) } }; o.plugins.legend = { display: false };
   chTemp = new Chart($('chTemp'), { type: 'line', options: o, data: { datasets: [
-    { label: 'DHT11', data: [], yAxisID: 'y', spanGaps: 2700000 }, { label: 'Esterna', data: [], yAxisID: 'y', borderDash: [4, 4], spanGaps: 2700000 },
-    { label: 'Setpoint', data: [], yAxisID: 'y', borderDash: [8, 3], stepped: 'before', spanGaps: 2700000 },
-    { label: 'Stato', data: [], yAxisID: 'y2', stepped: 'before', spanGaps: 2700000, borderWidth: 2,
-      segment: { borderColor: (c) => (c.p0.parsed.y > 0 ? css('--heat') : c.p0.parsed.y < 0 ? css('--cool') : css('--muted')) } },
-    { label: 'Govee', data: [], yAxisID: 'y', spanGaps: 2700000 }] } });
+    { label: 'DHT11', data: [], spanGaps: 2700000 }, { label: 'Esterna', data: [], borderDash: [4, 4], spanGaps: 2700000 },
+    { label: 'Setpoint', data: [], borderDash: [8, 3], stepped: 'before', spanGaps: 2700000 },
+    { label: '', data: [], hidden: true }, { label: 'Govee', data: [], spanGaps: 2700000 }] } });
+  const st = baseOpts(); st.scales.x.ticks = { callback: (v) => fmtClock(v), maxTicksLimit: 6 };
+  st.scales.y = { min: -1.4, max: 1.4, ticks: { stepSize: 1, callback: (v) => (v === 1 ? 'Caldo' : v === 0 ? 'off' : v === -1 ? 'Freddo' : '') } };
+  st.plugins.legend = { display: false }; st.plugins.tooltip = { enabled: false };
+  chSt = new Chart($('chSt'), { type: 'line', options: st, data: { datasets: [
+    { label: 'Stato', data: [], stepped: 'before', spanGaps: 2700000, borderWidth: 2, fill: false,
+      segment: { borderColor: (c) => (c.p0.parsed.y > 0 ? css('--heat') : c.p0.parsed.y < 0 ? css('--cool') : css('--muted')) } }] } });
 
   const g = baseOpts(); g.scales.x.ticks = { callback: (v) => fmtClock(v), maxTicksLimit: 6 };
   g.scales.y = { title: { display: true, text: 'ml' } };
   g.scales.y2 = { position: 'right', grid: { drawOnChartArea: false }, title: { display: true, text: 'dV/dt (1/h)' } };
   g.plugins.tooltip = { callbacks: { title: (it) => fmtDT(it[0].parsed.x) } };
   chGrow = new Chart($('chGrow'), { type: 'line', plugins: [phaseBands], options: g, data: { datasets: [
-    { label: 'Volume (ml)', data: [], yAxisID: 'y' }, { label: 'dV/dt', data: [], yAxisID: 'y2', borderWidth: 1.5 }] } });
+    { label: 'Volume (media)', data: [], yAxisID: 'y', borderWidth: 2.5 }, { label: 'dV/dt', data: [], yAxisID: 'y2', borderWidth: 1.5 },
+    { label: 'misure', data: [], yAxisID: 'y', showLine: false, pointRadius: 1.5 }] } });
 
   const c1 = baseOpts('ore dall\'avvio'); c1.scales.y = { title: { display: true, text: 'V / V₀' } };
   chCmp = new Chart($('chCmp'), { type: 'line', options: c1, data: { datasets: [] } });
@@ -90,31 +93,57 @@ function makeCharts() {
 function paintCharts() {
   themeSync();
   const heat = css('--heat'), cool = css('--cool'), acc = css('--accent'), mut = css('--muted');
-  Object.assign(chTemp.data.datasets[0], { borderColor: acc, backgroundColor: acc });
-  Object.assign(chTemp.data.datasets[1], { borderColor: mut, backgroundColor: mut });
-  Object.assign(chTemp.data.datasets[2], { borderColor: cool, backgroundColor: cool, borderWidth: 1.5 });
-  Object.assign(chTemp.data.datasets[3], { borderColor: mut, backgroundColor: mut });
-  Object.assign(chTemp.data.datasets[4], { borderColor: css('--ok'), backgroundColor: css('--ok') });
+  Object.assign(chTemp.data.datasets[0], { borderColor: css('--c-dht'), backgroundColor: css('--c-dht') });
+  Object.assign(chTemp.data.datasets[1], { borderColor: css('--c-ext'), backgroundColor: css('--c-ext') });
+  Object.assign(chTemp.data.datasets[2], { borderColor: css('--c-sp'), backgroundColor: css('--c-sp'), borderWidth: 1.8 });
+  Object.assign(chTemp.data.datasets[4], { borderColor: css('--c-gov'), backgroundColor: css('--c-gov') });
   Object.assign(chGrow.data.datasets[0], { borderColor: acc, backgroundColor: acc });
   Object.assign(chGrow.data.datasets[1], { borderColor: cool, backgroundColor: cool });
+  Object.assign(chGrow.data.datasets[2], { borderColor: rgba(acc.startsWith('#') ? acc : '#a4601a', 0.35), backgroundColor: rgba(acc.startsWith('#') ? acc : '#a4601a', 0.35) });
+  chSt.update('none');
   chTemp.update('none'); chGrow.update('none'); chCmp.update('none'); chCmpT.update('none');
 }
 
+const serSel = () => { try { return JSON.parse(localStorage.getItem('serSel')) || ['0', '2', 's']; } catch (e) { return ['0', '2', 's']; } };
 function updateTempChart() {
-  const H = +$('tempRange').value, now = Date.now();
+  const H = +$('tempRange').value, now = Date.now(), sel = serSel();
   const run = S.runs.find((r) => r.id === S.live?.run);
   const lo = H ? now - H * 3600e3 : (run ? run.start : now - 24 * 3600e3);
   const rows = [...S.idleSeries, ...S.runSeries].filter((r) => r.t >= lo).sort((a, b) => a.t - b.t);
   const pt = (k) => rows.filter((r) => num(r[k])).map((r) => ({ x: r.t, y: r[k] }));
   chTemp.data.datasets[0].data = pt('ti'); chTemp.data.datasets[1].data = pt('te');
-  chTemp.data.datasets[2].data = pt('sp'); chTemp.data.datasets[3].data = pt('st'); chTemp.data.datasets[4].data = pt('tg');
+  chTemp.data.datasets[2].data = pt('sp'); chTemp.data.datasets[4].data = pt('tg');
+  [0, 1, 2, 4].forEach((i) => { chTemp.data.datasets[i].hidden = !sel.includes(String(i)); });
   chTemp.options.scales.x.min = lo; chTemp.options.scales.x.max = now;
   chTemp.update('none');
+  $('stWrap').hidden = !sel.includes('s');
+  chSt.data.datasets[0].data = pt('st'); chSt.options.scales.x.min = lo; chSt.options.scales.x.max = now; chSt.update('none');
+}
+// media mobile robusta (mediana + media) sui volumi: le misure del laser sono a scalini
+function smoothVol(rows, halfMin = 15) {
+  const w = halfMin * 60e3, out = []; let a = 0, b = 0;
+  for (let i = 0; i < rows.length; i++) {
+    while (rows[a].t < rows[i].t - w) a++;
+    while (b < rows.length && rows[b].t <= rows[i].t + w) b++;
+    const v = rows.slice(a, b).map((r) => r.vol).sort((x, y) => x - y);
+    const m = v.length > 4 ? v.slice(Math.floor(v.length * 0.2), Math.ceil(v.length * 0.8)) : v;
+    out.push({ t: rows[i].t, v: m.reduce((p, q) => p + q, 0) / m.length });
+  }
+  return out;
 }
 function updateGrowChart() {
   const rows = S.runSeries.filter((r) => num(r.vol));
-  chGrow.data.datasets[0].data = rows.map((r) => ({ x: r.t, y: r.vol }));
-  chGrow.data.datasets[1].data = rows.filter((r) => num(r.s)).map((r) => ({ x: r.t, y: r.s }));
+  const run = S.runs.find((r) => r.id === S.growRunId), v0 = run?.vol0 || (rows[0] && rows[0].vol) || 100;
+  const sm = rows.length > 2 ? smoothVol(rows) : [];
+  chGrow.data.datasets[0].data = sm.map((r) => ({ x: r.t, y: r.v }));
+  chGrow.data.datasets[2].data = rows.filter((_, i) => i % 3 === 0).map((r) => ({ x: r.t, y: r.vol }));
+  const d = [], K = 20 * 60e3;                             // velocita' = variazione della curva media su 40 min, in volumi/ora
+  for (let i = 0, a = 0, b = 0; i < sm.length; i++) {
+    while (sm[a].t < sm[i].t - K) a++;
+    while (b < sm.length - 1 && sm[b + 1].t <= sm[i].t + K) b++;
+    if (sm[b].t - sm[a].t > 10 * 60e3) d.push({ x: sm[i].t, y: ((sm[b].v - sm[a].v) / v0) / ((sm[b].t - sm[a].t) / 3600e3) });
+  }
+  chGrow.data.datasets[1].data = d; S.sGrow = d.length ? d[d.length - 1].y : null;
   chGrow.$phases = rows.map((r) => ({ t: r.t, f: r.f }));
   chGrow.update('none');
 }
@@ -179,7 +208,7 @@ const hhmm = (ms) => { const d = new Date(ms); return (d.toDateString() === new 
 // previsione dell'ora in cui sara' pronto: curva misurata (se c'e' abbastanza crescita), altrimenti modello dallo stato attuale e dal setpoint attuale
 function renderEta(L) {
   const run = S.runs.find((r) => r.id === L.run);
-  S.etaMs = null;
+  S.etaMs = null; $('mEtaStart').textContent = '';
   if (!L.run || !run) { $('mEta').textContent = '—'; $('mEtaSub').textContent = ''; return; }
   if (L.fase === 'PRONTO' || L.fase === 'OLTRE APICE' || L.fase === 'DECADIMENTO') { $('mEta').textContent = 'ora'; $('mEtaSub').textContent = 'fase ' + L.fase.toLowerCase(); return; }
   let when = NaN, src = '';
@@ -193,7 +222,7 @@ function renderEta(L) {
   }
   if (!Number.isFinite(when)) { $('mEta').textContent = '—'; $('mEtaSub').textContent = 'dati insufficienti'; return; }
   S.etaMs = when;
-  $('mEta').textContent = hhmm(when);
+  $('mEta').textContent = hhmm(when); $('mEtaStart').textContent = 'inizio ' + hhmm(run.start);
   const tg = L.oreTarget > 0 ? run.start + L.oreTarget * 3600e3 : null;
   const dd = tg ? (when - tg) / 60000 : null;
   $('mEtaSub').textContent = src + (dd != null ? (Math.abs(dd) < 20 ? ' · in orario' : dd < 0 ? ` · ${fmtDur(-dd / 60)} prima dell'obiettivo` : ` · ${fmtDur(dd / 60)} dopo l'obiettivo`) : '');
@@ -291,6 +320,15 @@ function openSetp() {
   updSetp(); $('dlgSet').showModal();
 }
 
+function renderHero(L) {
+  const run = S.runs.find((r) => r.id === L.run), P = num(L.P) ? L.P : 0;
+  const tgt = !run ? null : L.oreTarget > 0 ? L.oreTarget : (S.etaMs ? (S.etaMs - run.start) / 3600e3 : null);
+  const over = tgt && L.ore > tgt ? L.ore - tgt : 0;
+  $('tempoCiclo').innerHTML = L.run ? `${fmtDur(L.ore)}${tgt ? ' su ' + fmtDur(tgt) : ''}${over > 0.05 ? ` <span class="txt-bad">+${fmtDur(over)}</span>` : ''}` : '—';
+  const tot = Math.max(1, P);
+  $('barTempo').style.width = L.run ? Math.min(100, (Math.min(P, 1) / tot) * 100) + '%' : '0';
+  $('barOver').style.width = L.run && P > 1 ? ((P - 1) / tot) * 100 + '%' : '0';
+}
 function renderLive() {
   const L = S.live, age = L ? Date.now() / 1000 - L.ts : Infinity;
   const c = $('conn'); c.className = 'chip ' + (age < 180 ? 'ok' : L ? 'bad' : '');
@@ -298,11 +336,11 @@ function renderLive() {
   $('alerts').innerHTML = alerts(L).map(([k, t, x]) => `<div class="alert ${k}"><b>${t}</b>${x}</div>`).join('');
   if (!L) return;
   $('faseNome').textContent = L.fase || '—'; $('faseSub').textContent = FASE_TXT[L.fase] || '';
-  const tgt = L.oreTarget > 0 ? L.oreTarget : null;
-  $('tempoCiclo').textContent = L.run ? `${fmtDur(L.ore)}${tgt ? ' su ' + fmtDur(tgt) : ''}` : '—';
-  $('barTempo').style.width = L.run && tgt ? Math.min(100, (L.ore / tgt) * 100) + '%' : '0';
   $('mVol').textContent = num(L.vol) ? `${fmt(L.vol, 0)} ml` : '—'; $('mV').textContent = [num(L.V) ? `V/V₀ ${fmt(L.V, 2)}` : '', num(L.d) ? `laser ${fmt(L.d, 0)} mm` : ''].filter(Boolean).join(' · ');
-  $('mS').textContent = num(L.S) ? fmt(L.S, 2) : '—';
+  $('mS').textContent = num(S.sGrow) ? fmt(S.sGrow, 2) : (num(L.S) ? fmt(L.S, 2) : '—');
+  $('mAum').textContent = num(L.V) && L.run ? `×${fmt(L.V, 2)}` : '—';
+  $('mAumSub').textContent = num(L.V) && L.run ? `${L.V >= 1 ? '+' : ''}${fmt((L.V - 1) * 100, 0)}% sul volume iniziale` : '';
+  const r0 = S.runs.find((r) => r.id === L.run); $('mV0').textContent = r0?.vol0 ? fmt(r0.vol0, 0) : '—';
   $('mTin').textContent = num(L.tin) ? `${fmt(L.tin)} °C` : '—'; $('mHin').textContent = num(L.hin) ? `UR ${fmt(L.hin, 0)}%` : '';
   $('mTg').textContent = num(L.tg) ? `${fmt(L.tg)} °C` : '—';
   $('mTgSub').textContent = num(L.tg) ? `UR ${fmt(L.hg, 0)}% · ${L.gAgeS >= 0 ? Math.round(L.gAgeS / 60) + ' min fa' : ''}${L.gbat >= 0 ? ' · batt. ' + L.gbat + '%' : ''}${num(L.tin) ? ' · Δ ' + fmt(L.tg - L.tin) + ' °C' : ''}` : 'non ricevuto (cloud Govee)';
@@ -319,6 +357,7 @@ function renderLive() {
   $('mTset').textContent = num(L.tset) ? `${fmt(L.tset)} °C` : 'nessuno';
   $('mTreq').textContent = num(L.treq) && Math.abs(L.treq - L.tset) > 0.3 ? `richiesti ${fmt(L.treq)} °C` : '';
   renderEta(L);
+  renderHero(L);
   renderNext(L);
   $('mP').textContent = num(L.P) ? `${fmt(L.P * 100, 0)} %` : '—';
   $('mForza').textContent = num(L.forza) ? (L.forza > 1.05 ? `${fmt((L.forza - 1) * 100, 0)}% più veloce del modello` : L.forza < 0.95 ? `${fmt((1 - L.forza) * 100, 0)}% più lento del modello` : 'come da modello') : '';
@@ -505,7 +544,7 @@ function showTab(name) {
   document.querySelectorAll('.tab').forEach((s) => { s.hidden = s.id !== 'tab-' + name; });
   document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
   window.scrollTo(0, 0);
-  if (name === 'ora') { requestAnimationFrame(() => { chTemp.resize(); chGrow.resize(); }); camTick(); }
+  if (name === 'ora') { requestAnimationFrame(() => { chTemp.resize(); chSt.resize(); chGrow.resize(); }); camTick(); }
   if (name === 'nuovo') renderNuovoForecast();
   if (name === 'storico') { renderRuns(); renderCompare(); requestAnimationFrame(() => { chCmp.resize(); chCmpT.resize(); }); }
   if (name === 'consigli') { if (!$('cTarget').value) { $('cTarget').value = dtLocal(Date.now() + 10 * 3600e3); $('cFrom').value = dtLocal(Date.now()); } renderAdvice(); requestAnimationFrame(() => chAdv.resize()); }
@@ -514,6 +553,11 @@ function showTab(name) {
 function wire() {
   document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
   $('tempRange').addEventListener('change', updateTempChart);
+  const sel0 = serSel();
+  document.querySelectorAll('#serSel input').forEach((c) => {
+    c.checked = sel0.includes(c.dataset.ser);
+    c.addEventListener('change', () => { const v = [...document.querySelectorAll('#serSel input')].filter((x) => x.checked).map((x) => x.dataset.ser); try { localStorage.setItem('serSel', JSON.stringify(v)); } catch (e) { /* ok */ } updateTempChart(); });
+  });
   $('modeOsserva').addEventListener('click', () => cmd('mode', { mode: 'osserva' }, 'Prova a secco attiva: nessuna presa verrà comandata'));
   $('modeControllo').addEventListener('click', async () => {
     if (S.live?.mode === 'controllo') return;

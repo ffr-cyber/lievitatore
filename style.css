@@ -84,3 +84,14 @@ dialog::backdrop { background: rgba(0,0,0,.45); } .dlg { padding: 16px; }
 .side { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 4px 0 8px; font-variant-numeric: tabular-nums; } .side .label { margin-right: 4px; } .side b { font-size: 1.15rem; }
 .btn.plus { font-size: 1.4rem; line-height: 1; min-width: 44px; padding: 4px 14px; }
 input:disabled { background: var(--line); color: var(--muted); cursor: not-allowed; }
+:root { --c-dht: #a4601a; --c-gov: #2c8a57; --c-ext: #8a8a8a; --c-sp: #7a4fd0; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --c-dht: #e0a15a; --c-gov: #5cc48b; --c-ext: #b0aaa0; --c-sp: #a98bf0; } }
+.grid.g3 { grid-template-columns: repeat(3, 1fr); margin-bottom: 0; } .grid.g3 .val { font-size: 1.3rem; }
+.card .grid .metric { box-shadow: none; background: var(--bg); }
+.val .sm { font-size: .8rem; font-weight: 400; }
+.bar { display: flex; } .bar span.over { background: var(--err); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 4px 0 8px; }
+.chk { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--text); font-size: .88rem; }
+.chk i { width: 14px; height: 4px; border-radius: 2px; display: inline-block; }
+.st-chart { height: 90px; margin-top: 4px; }
+.txt-bad { color: var(--err); font-weight: 600; }

@@ -42,16 +42,16 @@
           <div id="faseSub" class="muted"></div>
         </div>
         <div class="hero-prog">
-          <div class="label">Tempo del ciclo</div>
+          <div class="label">Tempo del ciclo · avanzamento</div>
           <div id="tempoCiclo" class="mid">—</div>
-          <div class="bar"><span id="barTempo"></span></div>
+          <div class="bar"><span id="barTempo"></span><span id="barOver" class="over"></span></div>
         </div>
       </div>
 
       <div class="grid">
-        <div class="card metric"><div class="label">Volume</div><div id="mVol" class="val">—</div><div id="mV" class="muted"></div></div>
+        <div class="card metric"><div class="label">Pronto previsto</div><div class="val"><span id="mEta">—</span> <span id="mEtaStart" class="muted sm"></span></div><div id="mEtaSub" class="muted"></div></div>
         <div class="card metric"><div class="label">Temp. DHT11 (scheda)</div><div id="mTin" class="val">—</div><div id="mHin" class="muted"></div></div>
-        <div class="card metric"><div class="label">Pronto previsto</div><div id="mEta" class="val">—</div><div id="mEtaSub" class="muted"></div></div>
+        <div class="card metric"><div class="label">Aumento (V/V₀)</div><div id="mAum" class="val">—</div><div id="mAumSub" class="muted"></div></div>
         <div class="card metric"><div class="label">Avanzamento</div><div id="mP" class="val">—</div><div id="mForza" class="muted"></div></div>
       </div>
 
@@ -66,16 +66,20 @@
         </div>
       </div>
 
-      <div class="card">
-        <h2>Curva di crescita</h2>
-        <div class="side"><div><span class="label">Crescita dV/dt</span> <b id="mS">—</b> <span class="muted small">volumi/ora</span></div></div>
-        <div class="chart"><canvas id="chGrow"></canvas></div>
-        <p class="muted small">Volume (ml) e crescita dV/dt. Le fasce colorate indicano la fase riconosciuta.</p>
-      </div>
-
       <div class="card" id="nextCard">
         <h2>Prossimo rinfresco</h2>
         <div id="nextBox" class="muted">—</div>
+      </div>
+
+      <div class="card">
+        <h2>Curva di crescita</h2>
+        <div class="chart"><canvas id="chGrow"></canvas></div>
+        <p class="muted small">Volume (ml) mediato su circa mezz'ora (i punti chiari sono le misure grezze) e crescita dV/dt. Le fasce colorate indicano la fase riconosciuta.</p>
+        <div class="grid g3">
+          <div class="card metric"><div class="label">Volume iniziale</div><div id="mV0" class="val">—</div><div class="muted">ml</div></div>
+          <div class="card metric"><div class="label">Volume attuale</div><div id="mVol" class="val">—</div><div id="mV" class="muted"></div></div>
+          <div class="card metric"><div class="label">Crescita dV/dt</div><div id="mS" class="val">—</div><div class="muted">volumi / ora</div></div>
+        </div>
       </div>
 
       <div class="card">
@@ -86,13 +90,21 @@
             <option value="72">ultimi 3 giorni</option><option value="0">solo ciclo in corso</option>
           </select>
         </div>
-        <div class="side">
-          <div><span class="label">Setpoint</span> <b id="mTset">—</b> <span id="mTreq" class="muted small"></span></div>
-          <div><span class="label">Govee (cella)</span> <b id="mTg">—</b> <span id="mTgSub" class="muted small"></span></div>
-          <div><span class="label">Potenza ciabatta</span> <b id="mPow">—</b> <span id="mVolt" class="muted small"></span></div>
+        <div class="chips" id="serSel" role="group" aria-label="Grandezze da mostrare">
+          <label class="chk"><input type="checkbox" data-ser="0" checked><i style="background:var(--c-dht)"></i>DHT11</label>
+          <label class="chk"><input type="checkbox" data-ser="4"><i style="background:var(--c-gov)"></i>Govee</label>
+          <label class="chk"><input type="checkbox" data-ser="1"><i style="background:var(--c-ext)"></i>Esterna</label>
+          <label class="chk"><input type="checkbox" data-ser="2" checked><i style="background:var(--c-sp)"></i>Setpoint</label>
+          <label class="chk"><input type="checkbox" data-ser="s" checked><i style="background:var(--heat)"></i>Stato caldo/freddo</label>
         </div>
         <div class="chart"><canvas id="chTemp"></canvas></div>
-        <p class="muted small">Sotto: linea a 0 = niente, rossa a +1 = resistenza richiesta, blu a −1 = freddo richiesto.</p>
+        <div id="stWrap" class="chart st-chart"><canvas id="chSt"></canvas></div>
+        <p class="muted small">Stato: rosso = resistenza richiesta, blu = freddo richiesto, grigio = niente.</p>
+        <div class="grid g3">
+          <div class="card metric"><div class="label">Setpoint</div><div id="mTset" class="val">—</div><div id="mTreq" class="muted"></div></div>
+          <div class="card metric"><div class="label">Govee (cella)</div><div id="mTg" class="val">—</div><div id="mTgSub" class="muted"></div></div>
+          <div class="card metric"><div class="label">Potenza ciabatta</div><div id="mPow" class="val">—</div><div id="mVolt" class="muted"></div></div>
+        </div>
       </div>
 
       <div class="card">
@@ -119,17 +131,8 @@
 
     <!-- ================= NUOVO ================= -->
     <section id="tab-nuovo" class="tab" hidden>
-      <div class="card">
-        <h2>1 · Taratura del contenitore</h2>
-        <p class="muted">Con il contenitore <b>vuoto</b> (disco in fondo) e il laser montato: la scheda memorizza la distanza dal fondo.</p>
-        <div class="row between wrap">
-          <div>Tara attuale: <b id="taraVal">—</b></div>
-          <button id="btnTara" class="btn">Esegui tara</button>
-        </div>
-      </div>
-
       <form id="formNuovo" class="card" novalidate>
-        <h2>2 · Nuovo rinfresco</h2>
+        <h2>Nuovo rinfresco</h2>
         <div class="form-grid">
           <label>Rapporto di rinfresco (1 : farina)
             <select id="fR"><option value="1">1 : 1</option><option value="1.5">1 : 1,5</option><option value="2">1 : 2</option><option value="3">1 : 3</option></select></label>
@@ -200,6 +203,15 @@
 
     <!-- ================= IMPOSTAZIONI ================= -->
     <section id="tab-imp" class="tab" hidden>
+      <div class="card">
+        <h2>Taratura del contenitore</h2>
+        <p class="muted">Con il contenitore <b>vuoto</b> (disco in fondo) e il laser montato: la scheda memorizza la distanza dal fondo.</p>
+        <div class="row between wrap">
+          <div>Tara attuale: <b id="taraVal">—</b></div>
+          <button id="btnTara" class="btn">Esegui tara</button>
+        </div>
+      </div>
+
       <div class="card">
         <h2>Contenitore</h2>
         <label>Sezione interna (cm²)<input id="sArea" type="number" min="5" max="300" step="0.1"></label>
@@ -290,6 +302,6 @@
 </form></dialog>
 
 <div id="toast" class="toast" role="status" hidden></div>
-<script type="module" src="app.js?v=m6"></script>
+<script type="module" src="app.js?v=m7"></script>
 </body>
 </html>
