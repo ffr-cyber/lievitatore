@@ -50,14 +50,49 @@
 
       <div class="grid">
         <div class="card metric"><div class="label">Volume</div><div id="mVol" class="val">—</div><div id="mV" class="muted"></div></div>
-        <div class="card metric"><div class="label">Crescita dV/dt</div><div id="mS" class="val">—</div><div class="muted">volumi / ora</div></div>
         <div class="card metric"><div class="label">Temp. DHT11 (scheda)</div><div id="mTin" class="val">—</div><div id="mHin" class="muted"></div></div>
-        <div class="card metric"><div class="label">Temp. Govee (cella)</div><div id="mTg" class="val">—</div><div id="mTgSub" class="muted"></div></div>
-        <div class="card metric"><div class="label">Temp. esterna</div><div id="mText" class="val">—</div><div id="mTextAge" class="muted"></div></div>
-        <div class="card metric"><div class="label">Setpoint</div><div id="mTset" class="val">—</div><div id="mTreq" class="muted"></div></div>
         <div class="card metric"><div class="label">Pronto previsto</div><div id="mEta" class="val">—</div><div id="mEtaSub" class="muted"></div></div>
         <div class="card metric"><div class="label">Avanzamento</div><div id="mP" class="val">—</div><div id="mForza" class="muted"></div></div>
-        <div class="card metric"><div class="label">Potenza ciabatta</div><div id="mPow" class="val">—</div><div id="mVolt" class="muted"></div></div>
+      </div>
+
+      <div class="card">
+        <div class="row between wrap">
+          <div><h2>Ciclo in corso</h2><div id="endInfo" class="muted">Nessun ciclo attivo.</div></div>
+          <div class="row wrap">
+            <button id="btnSetp" class="btn" hidden>Modifica setpoint</button>
+            <button id="btnFine" class="btn danger" hidden>Termina</button>
+            <button id="btnPiu" class="btn primary plus" type="button" title="Nuova lievitazione" aria-label="Nuova lievitazione">+</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Curva di crescita</h2>
+        <div class="side"><div><span class="label">Crescita dV/dt</span> <b id="mS">—</b> <span class="muted small">volumi/ora</span></div></div>
+        <div class="chart"><canvas id="chGrow"></canvas></div>
+        <p class="muted small">Volume (ml) e crescita dV/dt. Le fasce colorate indicano la fase riconosciuta.</p>
+      </div>
+
+      <div class="card" id="nextCard">
+        <h2>Prossimo rinfresco</h2>
+        <div id="nextBox" class="muted">—</div>
+      </div>
+
+      <div class="card">
+        <div class="row between wrap">
+          <h2>Temperatura e stato caldo/freddo</h2>
+          <select id="tempRange" aria-label="Intervallo">
+            <option value="6">ultime 6 h</option><option value="24" selected>ultime 24 h</option>
+            <option value="72">ultimi 3 giorni</option><option value="0">solo ciclo in corso</option>
+          </select>
+        </div>
+        <div class="side">
+          <div><span class="label">Setpoint</span> <b id="mTset">—</b> <span id="mTreq" class="muted small"></span></div>
+          <div><span class="label">Govee (cella)</span> <b id="mTg">—</b> <span id="mTgSub" class="muted small"></span></div>
+          <div><span class="label">Potenza ciabatta</span> <b id="mPow">—</b> <span id="mVolt" class="muted small"></span></div>
+        </div>
+        <div class="chart"><canvas id="chTemp"></canvas></div>
+        <p class="muted small">Sotto: linea a 0 = niente, rossa a +1 = resistenza richiesta, blu a −1 = freddo richiesto.</p>
       </div>
 
       <div class="card">
@@ -77,33 +112,8 @@
       </div>
 
       <div class="card">
-        <div class="row between wrap">
-          <h2>Temperatura e stato caldo/freddo</h2>
-          <select id="tempRange" aria-label="Intervallo">
-            <option value="6">ultime 6 h</option><option value="24" selected>ultime 24 h</option>
-            <option value="72">ultimi 3 giorni</option><option value="0">solo ciclo in corso</option>
-          </select>
-        </div>
-        <div class="chart"><canvas id="chTemp"></canvas></div>
-        <p class="muted small">Sotto: linea a 0 = niente, rossa a +1 = resistenza richiesta, blu a −1 = freddo richiesto.</p>
-      </div>
-
-      <div class="card">
-        <h2>Curva di crescita</h2>
-        <div class="chart"><canvas id="chGrow"></canvas></div>
-        <p class="muted small">Volume (ml) e crescita dV/dt. Le fasce colorate indicano la fase riconosciuta.</p>
-      </div>
-
-      <div class="card">
         <div class="row between wrap"><h2>Telecamera</h2><a id="camLink" class="muted small" href="#" hidden>apri</a></div>
         <div id="camBox" class="cam"><img id="camImg" alt="Immagine in diretta" hidden><p id="camMsg" class="muted">Nessun indirizzo immagine impostato (vedi Impostazioni).</p></div>
-      </div>
-
-      <div id="endBox" class="card" hidden>
-        <div class="row between wrap">
-          <div><h2>Ciclo in corso</h2><div id="endInfo" class="muted"></div></div>
-          <button id="btnFine" class="btn danger">Termina lievitazione</button>
-        </div>
       </div>
     </section>
 
@@ -131,9 +141,14 @@
           <label>Farina<input id="fFlour" type="text" maxlength="60" placeholder="es. Manitoba"></label>
         </div>
         <fieldset>
-          <legend>Temperatura</legend>
-          <label class="inline"><input type="radio" name="plan" value="durata" checked> Pronto tra <input id="fOre" type="number" min="2" max="48" step="0.5" value="6" class="short"> ore (la scheda sceglie la temperatura, 13–29 °C)</label>
-          <label class="inline"><input type="radio" name="plan" value="fissa"> Temperatura fissa <input id="fTset" type="number" min="4" max="29" step="0.5" value="26" class="short"> °C</label>
+          <legend>Come impostare il tempo e la temperatura</legend>
+          <label class="inline"><input type="radio" name="plan" value="durata" checked> Scelgo il tempo: pronto tra <input id="fOre" type="number" min="2" max="48" step="0.5" value="6" class="short"> ore → temperatura calcolata <input id="fTcalc" type="number" step="0.1" class="short" disabled> °C</label>
+          <label class="inline"><input type="radio" name="plan" value="fissa"> Scelgo la temperatura: <input id="fTset" type="number" min="4" max="29" step="0.5" value="26" class="short"> °C → pronto dopo <input id="fOcalc" type="number" step="0.1" class="short" disabled> ore</label>
+          <p id="fPrev" class="muted"></p>
+          <div id="preBox" hidden>
+            <label class="inline"><input id="fPre" type="checkbox" checked> Lievitazione fredda (&lt;18 °C): parti prima a <input id="fPreT" type="number" min="18" max="29" step="0.5" value="26" class="short"> °C per <input id="fPreH" type="number" min="0.25" max="6" step="0.25" value="1" class="short"> ore</label>
+            <p class="muted small">Serve a svegliare il lievito prima del freddo. Il passaggio alla temperatura finale lo comanda questa pagina: tienila aperta (anche in background) altrimenti il passaggio avviene alla prossima apertura.</p>
+          </div>
         </fieldset>
         <label>Note<textarea id="fNotes" rows="2" maxlength="300"></textarea></label>
         <p id="nuovoMsg" class="err" role="alert"></p>
@@ -212,6 +227,7 @@
       </div>
       <div class="card">
         <h2>Temperatura esterna</h2>
+        <p>Ora: <b id="mText">—</b> <span id="mTextAge" class="muted small"></span></p>
         <p class="muted">Per ora non viene misurata: la scheda usa questo valore per decidere se il caldo o il freddo sono utili (caldo solo se il setpoint è sopra, freddo solo se è sotto).</p>
         <div class="row"><input id="sText" type="number" min="-10" max="45" step="0.5" class="short">
           <span>°C</span><button id="btnText" class="btn">Applica alla scheda</button></div>
@@ -260,12 +276,20 @@
   </form>
 </dialog>
 
+<dialog id="dlgSet"><form method="dialog" class="dlg" id="formSet">
+  <h2>Modifica setpoint</h2>
+  <p class="muted small">La previsione riparte dallo stato attuale del lievito. Il piano automatico viene sostituito da questa temperatura fissa.</p>
+  <label class="inline"><input type="radio" name="spm" value="t" checked> Scelgo la temperatura <input id="spT" type="number" min="4" max="29" step="0.5" class="short"> °C → pronto alle <b id="spEta1">—</b></label>
+  <label class="inline"><input type="radio" name="spm" value="h"> Scelgo l'ora: pronto alle <input id="spH" type="datetime-local"> → temperatura <b id="spT2">—</b></label>
+  <p id="spMsg" class="muted"></p>
+  <div class="row end"><button class="btn" value="no" formnovalidate>Annulla</button><button id="spOk" class="btn primary" value="si">Conferma</button></div>
+</form></dialog>
 <dialog id="dlgConf"><form method="dialog" class="dlg">
   <h2 id="cfTitle"></h2><div id="cfBody"></div>
   <div class="row end"><button class="btn" value="no">Annulla</button><button id="cfOk" class="btn primary" value="si">Conferma</button></div>
 </form></dialog>
 
 <div id="toast" class="toast" role="status" hidden></div>
-<script type="module" src="app.js?v=m5"></script>
+<script type="module" src="app.js?v=m6"></script>
 </body>
 </html>
