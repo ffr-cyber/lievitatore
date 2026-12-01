@@ -51,6 +51,27 @@ async function firebaseDb(cfg) {
     saveRun: (id, data) => D.set(R('runs/' + id), data),
     updateRun: (id, patch) => D.update(R('runs/' + id), patch),
     deleteRun: async (id) => { await D.remove(R('runs/' + id)); await D.remove(R('series/' + id)); },
+    // ---- registro eventi (backup degli errori) e impostazioni condivise
+    async claim(code, on, extra = {}) {   // cambia lo stato di una condizione; true solo per il client che ha registrato il cambio
+      let changed = false;
+      await D.runTransaction(R('logState/' + code), (cur) => {
+        const was = !!(cur && cur.on);
+        if (was === !!on) { changed = false; return; }        // nessun cambio: annulla
+        changed = true; return { on: !!on, since: Date.now(), ...extra };
+      });
+      return changed;
+    },
+    async once(key) {                      // true la prima volta che una chiave viene vista (dedup tra piu' pagine aperte)
+      let first = false;
+      await D.runTransaction(R('logState/once/' + key), (cur) => { if (cur) { first = false; return; } first = true; return Date.now(); });
+      return first;
+    },
+    getState: async (p) => (await D.get(R('logState/' + p))).val(),
+    setState: (p, v) => D.set(R('logState/' + p), v),
+    addLog: (e) => D.set(R('log/' + e.t + '_' + e.code), e),
+    onLog(limit, cb) { return D.onValue(D.query(R('log'), D.orderByKey(), D.limitToLast(limit)), (s) => cb(Object.values(s.val() || {}).sort((a, b) => b.t - a.t))); },
+    getCfg: async (p) => (await D.get(R('cfg/' + p))).val(),
+    setCfg: (p, v) => D.set(R('cfg/' + p), v),
     async cleanIdle(days) {          // elimina le misure "a riposo" piu' vecchie di N giorni
       const s = await D.get(D.query(R('series/_idle'), D.orderByKey(), D.endAt(String(Math.floor(Date.now() / 1000 - days * 86400)))));
       const o = s.val() || {}; const up = {}; Object.keys(o).forEach((k) => { up[k] = null; });
@@ -147,6 +168,13 @@ function demoDb() {
     async updateRun(id, patch) { Object.assign(runs[id], patch); emitRuns(); },
     async deleteRun(id) { delete runs[id]; delete series[id]; emitRuns(); },
     async cleanIdle() { return 0; },
+    _st: {}, _log: [], _cfg: {}, _logCb: [],
+    async claim(code, on) { const was = !!(this._st[code] && this._st[code].on); if (was === !!on) return false; this._st[code] = { on: !!on, since: Date.now() }; return true; },
+    async once(key) { if (this._st['o_' + key]) return false; this._st['o_' + key] = 1; return true; },
+    async getState(p) { return this._st[p] ?? null; }, async setState(p, v) { this._st[p] = v; },
+    async addLog(e) { this._log.unshift(e); this._logCb.forEach((cb) => cb(this._log.slice(0, 200))); },
+    onLog(limit, cb) { this._logCb.push(cb); setTimeout(() => cb(this._log.slice(0, limit)), 30); return () => {}; },
+    async getCfg(p) { return this._cfg[p] ?? null; }, async setCfg(p, v) { this._cfg[p] = v; },
   };
 }
 

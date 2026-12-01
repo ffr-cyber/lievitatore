@@ -1,5 +1,5 @@
 // app.js - interfaccia del lievitatore
-import { openDb } from './db.js';
+import { openDb } from './db.js?v=m8';
 import { MP, TLIM, SHAPE, calibrate, predictHours, predictCurve, usableRuns, fitCurve, curveV, advise, health, coverage, nextTests, T_BANDS, REF_1_1 } from './model.js?v=m4';
 
 const $ = (id) => document.getElementById(id);
@@ -180,8 +180,14 @@ function alerts(L) {
   }
   if (L && L.laserOk === false) a.push(['bad', 'Laser non trovato', 'La scheda non vede il VL53L0X: controlla i collegamenti SDA/SCL/VIN/GND.']);
   if (L?.coda > 5) a.push(['info', 'Dati in arrivo', `La scheda ha ${L.coda} misure in attesa di invio (rete lenta o assente da poco).`]);
-  if (L?.fase === 'PRONTO') a.push(['ok', 'Pronto', 'Il lievito ha raggiunto il punto di maturazione: usalo o rinfresca.']);
-  if (L?.fase === 'DECADIMENTO') a.push(['bad', 'Decadimento', 'Il volume sta calando: rinfresca presto.']);
+  if (L?.fault && /sensore/.test(L.faultMsg || '')) a.push(['bad', 'DHT11 muto', `Il sensore interno non risponde: il valore ${fmt(L.tin, 1)} °C è l'ultimo letto, non quello attuale. Prova a scollegare e ricollegare l'alimentazione della scheda; il Govee segna ${fmt(L.tg, 1)} °C.`]);
+  if (L?.run && L.up < 1800 && Date.now() / 1000 - L.ts < 300) a.push(['warn', 'Scheda riavviata da poco', `Si è riavviata alle ${hhmm((L.ts - L.up) * 1000)}. Se succede quando parte il frigo, è un calo di tensione sull'alimentazione USB.`]);
+  if (L?.run) {
+    if (L.fase === 'OLTRE APICE' || L.fase === 'DECADIMENTO') a.push(['bad', 'Rinfresca subito', 'Ha superato il picco e sta calando: ogni ora in più allunga la latenza del ciclo successivo.']);
+    else if (L.fase === 'PRONTO') a.push(['warn', 'Rinfresca ora: ultimo momento', 'Il lievito è al picco.']);
+    else if (L.fase === 'DECELERAZIONE' || (S.etaMs && Date.now() >= S.etaMs && L.V > 1.3)) a.push(['warn', 'Rinfresca ora', `La fase esponenziale è finita${S.etaEnd ? `: rinfresca entro il picco, verso le ${hhmm(S.etaEnd)}` : ''}.`]);
+    else if (S.etaMs && S.etaMs - Date.now() < 3600e3) a.push(['info', 'Rinfresco tra poco', `Fine esponenziale prevista alle ${hhmm(S.etaMs)}.`]);
+  }
   return a;
 }
 
@@ -206,26 +212,41 @@ function tempForRemaining(run, P, hours) {          // temperatura che porta al 
 const hhmm = (ms) => { const d = new Date(ms); return (d.toDateString() === new Date().toDateString() ? '' : d.toLocaleDateString('it-IT', { weekday: 'short' }) + ' ') + d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }); };
 
 // previsione dell'ora in cui sara' pronto: curva misurata (se c'e' abbastanza crescita), altrimenti modello dallo stato attuale e dal setpoint attuale
-function renderEta(L) {
-  const run = S.runs.find((r) => r.id === L.run);
-  S.etaMs = null; $('mEtaStart').textContent = '';
-  if (!L.run || !run) { $('mEta').textContent = '—'; $('mEtaSub').textContent = ''; return; }
-  if (L.fase === 'PRONTO' || L.fase === 'OLTRE APICE' || L.fase === 'DECADIMENTO') { $('mEta').textContent = 'ora'; $('mEtaSub').textContent = 'fase ' + L.fase.toLowerCase(); return; }
-  let when = NaN, src = '';
+// Finestra di rinfresco sulla curva logistica V = 1 + A/(1+e^{-k(t-tm)}):
+//  - fine della fase esponenziale = dove la tangente nel flesso raggiunge il plateau (metodo di Zwietering): t = tm + 2/k (~88% della crescita)
+//  - picco pratico = 97% della crescita: t = tm + ln(97/3)/k; oltre, il lievito entra in fase stazionaria e poi cala
+const T_FINE_EXP = 2, T_PICCO = Math.log(97 / 3);
+function refreshWindow(L, run) {
   const pts = (S.runSeries || []).filter((x) => num(x.vf)).map((x) => ({ h: (x.t - run.start) / 3600e3, v: x.vf }));
   const fit = pts.length > 60 ? fitCurve(pts) : null;
-  if (fit && fit.rmse < 0.12 && fit.peakV > 1.3) { when = run.start + fit.readyH * 3600e3; src = 'dalla curva misurata'; }
-  else {
-    const T = num(L.tset) ? L.tset : (num(L.tin) ? L.tin : 22);
-    const rem = remainH(run, T, effP(L));
-    if (Number.isFinite(rem)) { when = Date.now() + rem * 3600e3; src = `dal modello a ${fmt(T, 0)} °C${lagging(L) ? ' · ancora in latenza' : ''}`; }
+  if (fit && fit.rmse < 0.12 && fit.peakV > 1.3 && fit.A < 6 && fit.k > 0)
+    return { a: run.start + (fit.tm + T_FINE_EXP / fit.k) * 3600e3, b: run.start + (fit.tm + T_PICCO / fit.k) * 3600e3, src: 'dalla curva misurata' };
+  const T = num(L.tset) ? L.tset : (num(L.tin) ? L.tin : 22);
+  const pc = predictCurve(getCal(), run.ratio, run.idr, T);
+  if (!Number.isFinite(pc.readyH) || !(pc.k > 0)) return null;
+  const te = effP(L) * pc.readyH;                       // ore "equivalenti" gia' fatte alla temperatura attuale
+  const now = Date.now();
+  return { a: now + Math.max(0, pc.tm + T_FINE_EXP / pc.k - te) * 3600e3, b: now + Math.max(0, pc.tm + T_PICCO / pc.k - te) * 3600e3,
+           src: `dal modello a ${fmt(T, 0)} °C${lagging(L) ? ' · ancora in latenza' : ''}` };
+}
+function renderEta(L) {
+  const run = S.runs.find((r) => r.id === L.run);
+  S.etaMs = null; S.etaEnd = null; $('mEtaStart').textContent = '';
+  if (!L.run || !run) { $('mEta').textContent = '—'; $('mEtaSub').textContent = ''; return; }
+  $('mEtaStart').textContent = 'inizio ' + hhmm(run.start);
+  if (L.fase === 'OLTRE APICE' || L.fase === 'DECADIMENTO') { $('mEta').innerHTML = '<span class="txt-bad">subito</span>'; $('mEtaSub').textContent = 'ha superato il picco: ogni ora in più allunga la latenza del prossimo ciclo'; S.etaMs = Date.now(); return; }
+  const w = refreshWindow(L, run);
+  if (L.fase === 'DECELERAZIONE' || L.fase === 'PRONTO') {
+    $('mEta').textContent = 'ora';
+    $('mEtaSub').textContent = (L.fase === 'PRONTO' ? 'è al picco: ultimo momento buono' : 'fase esponenziale finita') + (w ? ` · picco verso le ${hhmm(w.b)}` : '');
+    S.etaMs = Date.now(); S.etaEnd = w ? w.b : null; return;
   }
-  if (!Number.isFinite(when)) { $('mEta').textContent = '—'; $('mEtaSub').textContent = 'dati insufficienti'; return; }
-  S.etaMs = when;
-  $('mEta').textContent = hhmm(when); $('mEtaStart').textContent = 'inizio ' + hhmm(run.start);
+  if (!w) { $('mEta').textContent = '—'; $('mEtaSub').textContent = 'dati insufficienti'; return; }
+  S.etaMs = w.a; S.etaEnd = w.b;
+  $('mEta').textContent = `${hhmm(w.a)}–${new Date(w.b).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}`;
   const tg = L.oreTarget > 0 ? run.start + L.oreTarget * 3600e3 : null;
-  const dd = tg ? (when - tg) / 60000 : null;
-  $('mEtaSub').textContent = src + (dd != null ? (Math.abs(dd) < 20 ? ' · in orario' : dd < 0 ? ` · ${fmtDur(-dd / 60)} prima dell'obiettivo` : ` · ${fmtDur(dd / 60)} dopo l'obiettivo`) : '');
+  const dd = tg ? (w.a - tg) / 60000 : null;
+  $('mEtaSub').textContent = 'fine esponenziale → picco · ' + w.src + (dd != null ? (Math.abs(dd) < 20 ? ' · in orario' : dd < 0 ? ` · ${fmtDur(-dd / 60)} prima dell'obiettivo` : ` · ${fmtDur(dd / 60)} dopo l'obiettivo`) : '');
 }
 
 // ---- suggerimento del prossimo rinfresco
@@ -239,7 +260,7 @@ function renderNext(L) {
   const out = [];
   if (run && L) {
     if (lagging(L)) out.push(`<div class="alert warn"><b>Ancora in latenza</b>Dopo ${fmtDur(L.ore)} il volume è a ×${fmt(L.V, 2)}: a ${fmt(L.tset, 0)} °C il lievito non sta partendo. Alza il setpoint a 26 °C (Modifica setpoint) per svegliarlo, oppure rinfresca di nuovo.</div>`);
-    out.push(S.etaMs ? `<p><b>Quando:</b> rinfresca quando è pronto, previsto alle <b>${hhmm(S.etaMs)}</b>; non oltre circa 1–2 ore dopo, perché superato il picco il volume cala. Per anticipare o ritardare usa «Modifica setpoint».</p>`
+    out.push(S.etaMs ? `<p><b>Quando:</b> rinfresca quando finisce la fase esponenziale, previsto alle <b>${hhmm(S.etaMs)}</b>${S.etaEnd ? `, e comunque entro il picco verso le <b>${hhmm(S.etaEnd)}</b>` : ''}. Oltre il picco il lievito si acidifica e il ciclo successivo parte con una latenza più lunga. Per anticipare o ritardare usa «Modifica setpoint».</p>`
       : '<p><b>Quando:</b> appena la fase passa a «pronto» (vedi sopra).</p>');
   } else out.push('<p><b>Quando:</b> appena puoi: nessun ciclo è in corso.</p>');
   out.push(weak
@@ -274,7 +295,7 @@ function renderNuovoForecast() {
   const cold = Number.isFinite(T) && T < 18;
   $('preBox').hidden = !cold;
   if (Number.isFinite(T) && Number.isFinite(ore)) {
-    txt = `Previsione: pronto ${fmtDur(ore)} dopo l'avvio, cioè alle ${hhmm(Date.now() + ore * 3600e3)}, a ${fmt(T, 1)} °C` + (preOn && cold ? ` (dopo ${fmtDur(preH)} a ${fmt(preT, 0)} °C)` : '') + `. Incertezza ±${fmt(cal.spread * 100, 0)}%.`;
+    txt = `Previsione: fine fase esponenziale (da rinfrescare) ${fmtDur(ore)} dopo l'avvio, cioè alle ${hhmm(Date.now() + ore * 3600e3)}, a ${fmt(T, 1)} °C` + (preOn && cold ? ` (dopo ${fmtDur(preH)} a ${fmt(preT, 0)} °C)` : '') + `. Incertezza ±${fmt(cal.spread * 100, 0)}%.`;
     if (T < TLIM.min) txt += ` Attenzione: sotto ${TLIM.min} °C la cella non arriva.`;
     if (T > TLIM.max) txt += ` Attenzione: oltre ${TLIM.max} °C la cella non arriva: serve più tempo.`;
   }
@@ -320,6 +341,93 @@ function openSetp() {
   updSetp(); $('dlgSet').showModal();
 }
 
+// ================================================================== eventi, registro e notifiche
+// Ogni condizione (guasto, sensore muto, scheda offline...) ha uno stato in logState/<codice>. Quando cambia, il primo client
+// che registra il cambio (transazione) scrive una riga in log/ e, se attivo, manda la notifica ntfy: niente doppioni con piu' pagine aperte.
+const EV = { busy: false, last: 0, ntfy: null };
+const LV = { bad: 'guasto', warn: 'attenzione', ok: 'ok', info: 'info', act: 'azione' };
+function conditions(L) {
+  const age = Date.now() / 1000 - L.ts, c = {};
+  c.offline = [age > 300, 'bad', 'Scheda offline', `nessun dato da ${fmtDur(age / 3600)}: alimentazione o WiFi`, 'Scheda di nuovo online'];
+  if (age > 300) return c;                                            // con la scheda offline le altre condizioni non sono affidabili
+  c.fault = [!!L.fault && !/sensore/.test(L.faultMsg || ''), 'bad', 'Regolazione ferma', L.faultMsg || 'guasto', 'Regolazione ripartita'];
+  c.laser = [L.laserOk === false || !num(L.d), 'bad', 'Laser senza misura', L.laserOk === false ? 'VL53L0X non trovato' : 'lettura non valida', 'Laser di nuovo attivo'];
+  c.dht = [!num(L.tin) || (L.fault && /sensore/.test(L.faultMsg || '')), 'bad', 'DHT11 muto', 'il sensore interno non risponde: la cella non è regolata', 'DHT11 di nuovo attivo'];
+  c.govee = [!(L.gAgeS >= 0 && L.gAgeS < 1800), 'warn', 'Govee non aggiornato', `ultimo dato ${num(L.gAgeS) && L.gAgeS > 0 ? fmtDur(L.gAgeS / 3600) : 'assente'}`, 'Govee di nuovo aggiornato'];
+  c.tuya = [L.mode === 'controllo' && !!L.tuya && L.tuya !== 'ok', 'bad', 'Ciabatta non raggiungibile', `stato: ${L.tuya}`, 'Ciabatta di nuovo raggiungibile'];
+  return c;
+}
+async function logEv(code, lvl, title, msg, notify, extra = {}) {
+  const e = { t: Date.now(), code, lvl, title, msg, src: 'pagina', ...extra };
+  try { await db.addLog(e); } catch (err) { console.warn('log', err); }
+  if (notify) sendNtfy(e, notify);
+}
+async function checkEvents(L) {
+  if (!L || EV.busy || DEMO || Date.now() - EV.last < 30000) return;
+  EV.busy = true; EV.last = Date.now();
+  try {
+    const cond = conditions(L);
+    for (const [code, [on, lvl, title, msg, offTitle]] of Object.entries(cond)) {
+      if (await db.claim(code, on)) await logEv(code, on ? lvl : 'ok', on ? title : offTitle, on ? msg : '', 'guasti');
+    }
+    // riavvio della scheda: il contatore 'up' riparte da zero
+    if (num(L.up) && Date.now() / 1000 - L.ts < 300) {
+      const boot = Math.round((L.ts - L.up) / 60) * 60;                   // istante del riavvio, al minuto
+      const prev = await db.getState('boot');
+      if (prev && Math.abs(boot - prev) > 120 && await db.once('boot_' + boot))
+        await logEv('reboot', 'warn', 'Scheda riavviata', `alle ${hhmm(boot * 1000)}${L.rst ? ' · motivo: ' + L.rst : ''}`, 'guasti');
+      if (!prev || Math.abs(boot - prev) > 120) await db.setState('boot', boot);
+    }
+    // azioni sul ciclo: rinfresco a fine esponenziale e ultimo momento al picco
+    const run = S.runs.find((r) => r.id === L.run);
+    if (run) {
+      const fineExp = L.fase === 'DECELERAZIONE' || L.fase === 'PRONTO' || (S.etaMs && Date.now() >= S.etaMs && L.V > 1.3);
+      const picco = L.fase === 'PRONTO' || L.fase === 'OLTRE APICE' || (S.etaEnd && Date.now() >= S.etaEnd && L.V > 1.3);
+      const oltre = L.fase === 'OLTRE APICE' || L.fase === 'DECADIMENTO';
+      if (fineExp && await db.once('rinf_' + run.id)) await logEv('rinfresca', 'act', 'Rinfresca il lievito', `fase esponenziale finita (×${fmt(L.V, 2)}). Rinfresca entro il picco${S.etaEnd ? ', verso le ' + hhmm(S.etaEnd) : ''}.`, 'rinfresco', { run: run.id });
+      if (picco && await db.once('picco_' + run.id)) await logEv('picco', 'act', 'Ultimo momento per rinfrescare', `il lievito è al picco (×${fmt(L.V, 2)}): da qui inizia a calare.`, 'rinfresco', { run: run.id });
+      if (oltre && await db.once('oltre_' + run.id)) await logEv('oltre', 'bad', 'Oltre il picco', `il volume sta calando: rinfresca appena puoi.`, 'rinfresco', { run: run.id });
+      if (S.etaMs && !fineExp && S.etaMs - Date.now() < 3600e3 && S.etaMs > Date.now() && await db.once('pre_' + run.id))
+        await logEv('preavviso', 'info', 'Rinfresco tra meno di un\'ora', `fine esponenziale prevista alle ${hhmm(S.etaMs)}.`, 'rinfresco', { run: run.id });
+    }
+  } catch (e) { console.warn('eventi', e); }
+  finally { EV.busy = false; }
+}
+async function loadNtfy() { if (!EV.ntfy) { try { EV.ntfy = (await db.getCfg('ntfy')) || {}; } catch (e) { EV.ntfy = {}; } } return EV.ntfy; }
+async function sendNtfy(e, kind) {
+  const c = await loadNtfy();
+  if (!c.topic || (kind === 'guasti' && c.guasti === false) || (kind === 'rinfresco' && c.rinfresco === false)) return false;
+  const pr = e.lvl === 'bad' ? 4 : e.lvl === 'act' ? 4 : 3;
+  const tags = e.lvl === 'bad' ? ['warning'] : e.lvl === 'act' ? ['bread'] : e.lvl === 'ok' ? ['white_check_mark'] : ['information_source'];
+  try {
+    const r = await fetch('https://ntfy.sh/', { method: 'POST', body: JSON.stringify({ topic: c.topic, title: 'Lievitatore: ' + e.title, message: e.msg || e.title, priority: pr, tags, click: location.origin + location.pathname }) });
+    return r.ok;
+  } catch (err) { console.warn('ntfy', err); return false; }
+}
+function evLine(e) {
+  const d = new Date(e.t);
+  return `<span class="lv-${e.lvl === 'act' ? 'warn' : e.lvl}">●</span> ${d.toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' })} ${d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })} · <b>${esc(e.title)}</b>${e.msg ? ' — ' + esc(e.msg) : ''}${e.src && e.src !== 'pagina' ? ` <span class="small">(${esc(e.src)})</span>` : ''}`;
+}
+function renderLog(list) {
+  S.log = list;
+  $('evRecent').innerHTML = list.slice(0, 4).map((e) => `<div>${evLine(e)}</div>`).join('');
+  $('logTable').innerHTML = '<tr><th>Quando</th><th>Evento</th><th>Dettaglio</th><th>Fonte</th></tr>' + list.map((e) =>
+    `<tr><td>${fmtDT(e.t)}</td><td class="lv-${e.lvl === 'act' ? 'warn' : e.lvl}"><b>${esc(e.title)}</b></td><td>${esc(e.msg || '')}</td><td>${esc(e.src || '')}</td></tr>`).join('');
+}
+function logCsv() {
+  const q = (x) => '"' + String(x ?? '').replace(/"/g, '""') + '"';
+  const rows = [['data_ora', 'codice', 'livello', 'evento', 'dettaglio', 'fonte', 'ciclo'].join(';')].concat((S.log || []).map((e) =>
+    [new Date(e.t).toLocaleString('it-IT'), e.code, LV[e.lvl] || e.lvl, e.title, e.msg, e.src, e.run].map(q).join(';')));
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + rows.join('\n')], { type: 'text/csv' }));
+  a.download = 'registro-lievitatore.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+async function initNtfyUi() {
+  const c = await loadNtfy();
+  $('ntfyTopic').value = c.topic || ('lievitatore-' + Math.random().toString(36).slice(2, 10));
+  $('ntfyGuasti').checked = c.guasti !== false; $('ntfyRinf').checked = c.rinfresco !== false;
+  $('ntfyMsg').textContent = c.topic ? `Attive sul canale «${c.topic}».` : 'Non ancora attive: scegli il canale e salva.';
+}
+
 function renderHero(L) {
   const run = S.runs.find((r) => r.id === L.run), P = num(L.P) ? L.P : 0;
   const tgt = !run ? null : L.oreTarget > 0 ? L.oreTarget : (S.etaMs ? (S.etaMs - run.start) / 3600e3 : null);
@@ -335,6 +443,7 @@ function renderLive() {
   c.textContent = !L ? 'in attesa' : age < 180 ? `aggiornato ${Math.max(0, Math.round(age))} s fa` : `offline da ${fmtDur(age / 3600)}`;
   $('alerts').innerHTML = alerts(L).map(([k, t, x]) => `<div class="alert ${k}"><b>${t}</b>${x}</div>`).join('');
   if (!L) return;
+  setTimeout(() => checkEvents(L), 0);
   $('faseNome').textContent = L.fase || '—'; $('faseSub').textContent = FASE_TXT[L.fase] || '';
   $('mVol').textContent = num(L.vol) ? `${fmt(L.vol, 0)} ml` : '—'; $('mV').textContent = [num(L.V) ? `V/V₀ ${fmt(L.V, 2)}` : '', num(L.d) ? `laser ${fmt(L.d, 0)} mm` : ''].filter(Boolean).join(' · ');
   $('mS').textContent = num(S.sGrow) ? fmt(S.sGrow, 2) : (num(L.S) ? fmt(L.S, 2) : '—');
@@ -613,6 +722,19 @@ function wire() {
   $('btnProvaOff').addEventListener('click', () => cmd('prova', { tipo: 'off' }, 'Prova fermata'));
   $('btnText').addEventListener('click', () => cmd('text', { t: +$('sText').value }, 'Temperatura esterna aggiornata'));
   $('btnCam').addEventListener('click', () => { localStorage.setItem('camUrl', $('sCam').value.trim()); camTick(); toast('Indirizzo salvato'); });
+  $('lnkLog').addEventListener('click', (e) => { e.preventDefault(); showTab('imp'); setTimeout(() => $('logCard').scrollIntoView({ behavior: 'smooth' }), 50); });
+  $('btnLogCsv').addEventListener('click', logCsv);
+  $('btnNtfySave').addEventListener('click', async () => {
+    const topic = $('ntfyTopic').value.trim();
+    if (!/^[A-Za-z0-9_-]{8,64}$/.test(topic)) { $('ntfyMsg').textContent = 'Canale non valido: 8–64 caratteri tra lettere, numeri, - e _.'; return; }
+    EV.ntfy = { topic, guasti: $('ntfyGuasti').checked, rinfresco: $('ntfyRinf').checked };
+    await db.setCfg('ntfy', EV.ntfy); $('ntfyMsg').textContent = `Salvato. Iscriviti a «${topic}» nell'app ntfy.`;
+  });
+  $('btnNtfyTest').addEventListener('click', async () => {
+    if (!EV.ntfy?.topic) { $('ntfyMsg').textContent = 'Prima salva il canale.'; return; }
+    const ok = await sendNtfy({ title: 'Notifica di prova', msg: 'Se la leggi sul telefono, le notifiche funzionano.', lvl: 'info' }, 'test');
+    $('ntfyMsg').textContent = ok ? 'Inviata: controlla il telefono.' : 'Invio non riuscito (rete o canale).';
+  });
   $('btnClean').addEventListener('click', async () => { const n = await db.cleanIdle(7); $('cleanMsg').textContent = `Eliminati ${n} campioni.`; });
   $('btnLogout').addEventListener('click', () => db.signOut());
   $('btnGoogle').addEventListener('click', async () => {
@@ -638,6 +760,7 @@ async function main() {
     const denied = (e) => { $('alerts').innerHTML = `<div class="alert bad"><b>Accesso ai dati negato</b>${esc(e?.message || '')}</div>`; };
     db.onLive((l) => { S.live = l; renderLive(); }, denied);
     db.onRuns((r) => { S.runs = r; renderLive(); renderRuns(); }, denied);
+    db.onLog(300, renderLog); initNtfyUi();
     db.watchSeries('_idle', 3000, (rows) => { const st = Math.ceil(rows.length / 1200); S.idleSeries = st > 1 ? rows.filter((_, i) => i % st === 0 || i === rows.length - 1) : rows; updateTempChart(); });
     setInterval(renderLive, 10000); setInterval(camTick, 3000);
   });

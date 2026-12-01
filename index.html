@@ -33,7 +33,6 @@
   <main>
     <!-- ================= ORA ================= -->
     <section id="tab-ora" class="tab">
-      <div id="alerts"></div>
 
       <div class="card hero">
         <div>
@@ -48,8 +47,14 @@
         </div>
       </div>
 
+      <div class="card" id="avvCard">
+        <div class="row between wrap"><h2>Avvisi e azioni</h2><a href="#" id="lnkLog" class="muted small">registro eventi</a></div>
+        <div id="alerts"></div>
+        <div id="evRecent" class="ev-list"></div>
+      </div>
+
       <div class="grid">
-        <div class="card metric"><div class="label">Pronto previsto</div><div class="val"><span id="mEta">—</span> <span id="mEtaStart" class="muted sm"></span></div><div id="mEtaSub" class="muted"></div></div>
+        <div class="card metric"><div class="label">Da rinfrescare</div><div class="val"><span id="mEta">—</span> <span id="mEtaStart" class="muted sm"></span></div><div id="mEtaSub" class="muted"></div></div>
         <div class="card metric"><div class="label">Temp. DHT11 (scheda)</div><div id="mTin" class="val">—</div><div id="mHin" class="muted"></div></div>
         <div class="card metric"><div class="label">Aumento (V/V₀)</div><div id="mAum" class="val">—</div><div id="mAumSub" class="muted"></div></div>
         <div class="card metric"><div class="label">Avanzamento</div><div id="mP" class="val">—</div><div id="mForza" class="muted"></div></div>
@@ -250,6 +255,23 @@
         <button id="btnCam" class="btn">Salva su questo dispositivo</button>
         <p class="muted small">Una pagina https può mostrare solo immagini https. Il flusso locale della Tenda (RTSP) non è visibile dal browser: serve un convertitore.</p>
       </div>
+      <div class="card" id="ntfyCard">
+        <h2>Notifiche sul telefono (ntfy)</h2>
+        <p class="muted small">1) Installa l'app gratuita <b>ntfy</b> (Android/iPhone). 2) Nell'app tocca «+» e iscriviti al canale qui sotto (server ntfy.sh). Il nome del canale fa da password: non condividerlo.</p>
+        <label>Canale<input id="ntfyTopic" type="text" autocomplete="off" spellcheck="false"></label>
+        <div class="chips">
+          <label class="chk"><input id="ntfyGuasti" type="checkbox" checked> Guasti e malfunzionamenti</label>
+          <label class="chk"><input id="ntfyRinf" type="checkbox" checked> Quando rinfrescare</label>
+        </div>
+        <div class="row wrap"><button id="btnNtfySave" class="btn primary">Salva</button><button id="btnNtfyTest" class="btn">Invia notifica di prova</button></div>
+        <p id="ntfyMsg" class="muted small"></p>
+        <p class="muted small">Finché non carichiamo il firmware 2.11 le notifiche partono da questa pagina, quindi solo se è aperta da qualche parte (anche in background). Con il 2.11 le manda direttamente la scheda.</p>
+      </div>
+      <div class="card" id="logCard">
+        <div class="row between wrap"><h2>Registro eventi</h2><button id="btnLogCsv" class="btn">Scarica CSV</button></div>
+        <p class="muted small">Backup di guasti, riavvii, sensori muti e azioni. Lo scrive la pagina quando è aperta; dal firmware 2.11 anche la scheda.</p>
+        <div class="table-wrap"><table id="logTable"></table></div>
+      </div>
       <div class="card">
         <h2>Manutenzione</h2>
         <button id="btnClean" class="btn">Elimina misure a riposo più vecchie di 7 giorni</button>
@@ -291,8 +313,8 @@
 <dialog id="dlgSet"><form method="dialog" class="dlg" id="formSet">
   <h2>Modifica setpoint</h2>
   <p class="muted small">La previsione riparte dallo stato attuale del lievito. Il piano automatico viene sostituito da questa temperatura fissa.</p>
-  <label class="inline"><input type="radio" name="spm" value="t" checked> Scelgo la temperatura <input id="spT" type="number" min="4" max="29" step="0.5" class="short"> °C → pronto alle <b id="spEta1">—</b></label>
-  <label class="inline"><input type="radio" name="spm" value="h"> Scelgo l'ora: pronto alle <input id="spH" type="datetime-local"> → temperatura <b id="spT2">—</b></label>
+  <label class="inline"><input type="radio" name="spm" value="t" checked> Scelgo la temperatura <input id="spT" type="number" min="4" max="29" step="0.5" class="short"> °C → da rinfrescare dalle <b id="spEta1">—</b></label>
+  <label class="inline"><input type="radio" name="spm" value="h"> Scelgo l'ora di rinfresco (fine esponenziale) <input id="spH" type="datetime-local"> → temperatura <b id="spT2">—</b></label>
   <p id="spMsg" class="muted"></p>
   <div class="row end"><button class="btn" value="no" formnovalidate>Annulla</button><button id="spOk" class="btn primary" value="si">Conferma</button></div>
 </form></dialog>
@@ -302,6 +324,6 @@
 </form></dialog>
 
 <div id="toast" class="toast" role="status" hidden></div>
-<script type="module" src="app.js?v=m7"></script>
+<script type="module" src="app.js?v=m8"></script>
 </body>
 </html>
