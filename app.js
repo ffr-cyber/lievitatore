@@ -180,8 +180,9 @@ function alerts(L) {
   }
   if (L && L.laserOk === false) a.push(['bad', 'Laser non trovato', 'La scheda non vede il VL53L0X: controlla i collegamenti SDA/SCL/VIN/GND.']);
   if (L?.coda > 5) a.push(['info', 'Dati in arrivo', `La scheda ha ${L.coda} misure in attesa di invio (rete lenta o assente da poco).`]);
+  if (L?.riserva) a.push(['warn', 'Regolazione sul Govee', 'Il DHT11 non risponde: la scheda regola sulla temperatura del Govee (aggiornata ogni ~5 min).']);
   if (L?.fault && /sensore/.test(L.faultMsg || '')) a.push(['bad', 'DHT11 muto', `Il sensore interno non risponde: il valore ${fmt(L.tin, 1)} °C è l'ultimo letto, non quello attuale. Prova a scollegare e ricollegare l'alimentazione della scheda; il Govee segna ${fmt(L.tg, 1)} °C.`]);
-  if (L?.run && L.up < 1800 && Date.now() / 1000 - L.ts < 300) a.push(['warn', 'Scheda riavviata da poco', `Si è riavviata alle ${hhmm((L.ts - L.up) * 1000)}. Se succede quando parte il frigo, è un calo di tensione sull'alimentazione USB.`]);
+  if (L?.run && L.up < 1800 && Date.now() / 1000 - L.ts < 300) a.push(['warn', 'Scheda riavviata da poco', `Si è riavviata alle ${hhmm((L.ts - L.up) * 1000)}. ${L.rst ? ' Motivo: ' + esc(L.rst) + '.' : ' Se succede quando parte il frigo, è un calo di tensione sull\'alimentazione USB.'}`]);
   if (L?.run) {
     if (L.fase === 'OLTRE APICE' || L.fase === 'DECADIMENTO') a.push(['bad', 'Rinfresca subito', 'Ha superato il picco e sta calando: ogni ora in più allunga la latenza del ciclo successivo.']);
     else if (L.fase === 'PRONTO') a.push(['warn', 'Rinfresca ora: ultimo momento', 'Il lievito è al picco.']);
@@ -366,12 +367,14 @@ async function checkEvents(L) {
   if (!L || EV.busy || DEMO || Date.now() - EV.last < 30000) return;
   EV.busy = true; EV.last = Date.now();
   try {
+    const fwNuovo = parseFloat(L.fw) >= 2.11;                       // dal 2.11 guasti, riavvii e rinfreschi li registra e notifica la scheda
     const cond = conditions(L);
     for (const [code, [on, lvl, title, msg, offTitle]] of Object.entries(cond)) {
+      if (fwNuovo && code !== 'offline') continue;
       if (await db.claim(code, on)) await logEv(code, on ? lvl : 'ok', on ? title : offTitle, on ? msg : '', 'guasti');
     }
     // riavvio della scheda: il contatore 'up' riparte da zero
-    if (num(L.up) && Date.now() / 1000 - L.ts < 300) {
+    if (!fwNuovo && num(L.up) && Date.now() / 1000 - L.ts < 300) {
       const boot = Math.round((L.ts - L.up) / 60) * 60;                   // istante del riavvio, al minuto
       const prev = await db.getState('boot');
       if (prev && Math.abs(boot - prev) > 120 && await db.once('boot_' + boot))
@@ -380,7 +383,7 @@ async function checkEvents(L) {
     }
     // azioni sul ciclo: rinfresco a fine esponenziale e ultimo momento al picco
     const run = S.runs.find((r) => r.id === L.run);
-    if (run) {
+    if (run && !fwNuovo) {
       const fineExp = L.fase === 'DECELERAZIONE' || L.fase === 'PRONTO' || (S.etaMs && Date.now() >= S.etaMs && L.V > 1.3);
       const picco = L.fase === 'PRONTO' || L.fase === 'OLTRE APICE' || (S.etaEnd && Date.now() >= S.etaEnd && L.V > 1.3);
       const oltre = L.fase === 'OLTRE APICE' || L.fase === 'DECADIMENTO';
