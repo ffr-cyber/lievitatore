@@ -163,7 +163,7 @@ function alerts(L) {
   const a = [], age = L ? Date.now() / 1000 - L.ts : Infinity;
   if (!L) a.push(['info', 'In attesa dei dati', 'La scheda non ha ancora pubblicato nulla.']);
   else if (age > 180) a.push(['bad', 'La scheda non risponde', `Ultimo dato ${fmtDur(age / 3600)} fa. Controlla alimentazione e WiFi. La regolazione sulla scheda continua se è accesa; se perde i dati interni spegne tutto.`]);
-  if (L?.fault) a.push(['bad', 'Guasto: regolazione ferma', `${esc(L.faultMsg)}. Caldo e freddo sono spenti.`]);
+  if (L?.fault && !/sensore/.test(L.faultMsg || '')) a.push(['bad', 'Guasto: regolazione ferma', `${esc(L.faultMsg)}. Caldo e freddo sono spenti.`]);
   if (L && L.mode === 'osserva') a.push(['info', 'Prova a secco', 'La scheda calcola cosa farebbe (LED e indicatori) ma non commuta nessuna presa.']);
   if (L?.mode === 'controllo' && L.tuya && L.tuya !== 'ok') a.push(['warn', 'Ciabatta non raggiungibile', L.tuya === 'non configurata' ? 'La ciabatta non è ancora configurata nella scheda (config.h): nessuna presa viene comandata.' : 'L\'ultimo comando alla ciabatta non è andato a buon fine. Si spegne comunque con il timer interno e l\'Inkbird a 30 °C.']);
   if (L?.run && num(L.treq) && (L.treq < MP.tsetMin || L.treq > MP.tsetMax)) {
