@@ -60,22 +60,22 @@ const phaseBands = { id: 'phaseBands', beforeDatasetsDraw(c) {
 function makeCharts() {
   themeSync();
   const o = baseOpts(); o.scales.x.ticks = { callback: (v) => fmtClock(v), maxTicksLimit: 6 };
-  o.scales.y = { title: { display: true, text: '°C' } };
+  o.scales.y = { title: { display: true, text: '°C' }, afterFit: (a) => { a.width = 52; } }; o.layout = { padding: { right: 56 } };
   o.plugins.tooltip = { callbacks: { title: (it) => fmtDT(it[0].parsed.x) } }; o.plugins.legend = { display: false };
   chTemp = new Chart($('chTemp'), { type: 'line', options: o, data: { datasets: [
     { label: 'DHT11', data: [], spanGaps: 2700000 }, { label: 'Esterna', data: [], borderDash: [4, 4], spanGaps: 2700000 },
     { label: 'Setpoint', data: [], borderDash: [8, 3], stepped: 'before', spanGaps: 2700000 },
     { label: '', data: [], hidden: true }, { label: 'Govee', data: [], spanGaps: 2700000 }] } });
   const st = baseOpts(); st.scales.x.ticks = { callback: (v) => fmtClock(v), maxTicksLimit: 6 };
-  st.scales.y = { min: -1.4, max: 1.4, ticks: { stepSize: 1, callback: (v) => (v === 1 ? 'Caldo' : v === 0 ? 'off' : v === -1 ? 'Freddo' : '') } };
+  st.layout = { padding: { right: 56 } }; st.scales.y = { afterFit: (a) => { a.width = 52; }, min: -1.4, max: 1.4, ticks: { stepSize: 1, callback: (v) => (v === 1 ? 'Caldo' : v === 0 ? 'off' : v === -1 ? 'Freddo' : '') } };
   st.plugins.legend = { display: false }; st.plugins.tooltip = { enabled: false };
   chSt = new Chart($('chSt'), { type: 'line', options: st, data: { datasets: [
     { label: 'Stato', data: [], stepped: 'before', spanGaps: 2700000, borderWidth: 2, fill: false,
       segment: { borderColor: (c) => (c.p0.parsed.y > 0 ? css('--heat') : c.p0.parsed.y < 0 ? css('--cool') : css('--muted')) } }] } });
 
   const g = baseOpts(); g.scales.x.ticks = { callback: (v) => fmtClock(v), maxTicksLimit: 6 };
-  g.scales.y = { title: { display: true, text: 'ml' } };
-  g.scales.y2 = { position: 'right', grid: { drawOnChartArea: false }, title: { display: true, text: 'dV/dt (1/h)' } };
+  g.scales.y = { title: { display: true, text: 'ml' }, afterFit: (a) => { a.width = 52; } };
+  g.scales.y2 = { position: 'right', afterFit: (a) => { a.width = 56; }, grid: { drawOnChartArea: false }, title: { display: true, text: 'dV/dt (1/h)' } };
   g.plugins.tooltip = { callbacks: { title: (it) => fmtDT(it[0].parsed.x) } };
   chGrow = new Chart($('chGrow'), { type: 'line', plugins: [phaseBands], options: g, data: { datasets: [
     { label: 'Volume (media)', data: [], yAxisID: 'y', borderWidth: 2.5 }, { label: 'dV/dt', data: [], yAxisID: 'y2', borderWidth: 1.5 },
@@ -105,10 +105,14 @@ function paintCharts() {
 }
 
 const serSel = () => { try { return JSON.parse(localStorage.getItem('serSel')) || ['0', '2', 's']; } catch (e) { return ['0', '2', 's']; } };
-function updateTempChart() {
-  const H = +$('tempRange').value, now = Date.now(), sel = serSel();
+function tempRangeLo() {
+  const H = +$('tempRange').value, now = Date.now();
   const run = S.runs.find((r) => r.id === S.live?.run);
-  const lo = H ? now - H * 3600e3 : (run ? run.start : now - 24 * 3600e3);
+  return { lo: H ? now - H * 3600e3 : (run ? run.start : now - 24 * 3600e3), hi: now };
+}
+function updateTempChart() {
+  const now = Date.now(), sel = serSel();
+  const lo = tempRangeLo().lo;
   const rows = [...S.idleSeries, ...S.runSeries].filter((r) => r.t >= lo).sort((a, b) => a.t - b.t);
   const pt = (k) => rows.filter((r) => num(r[k])).map((r) => ({ x: r.t, y: r[k] }));
   chTemp.data.datasets[0].data = pt('ti'); chTemp.data.datasets[1].data = pt('te');
@@ -145,6 +149,7 @@ function updateGrowChart() {
   }
   chGrow.data.datasets[1].data = d; S.sGrow = d.length ? d[d.length - 1].y : null;
   chGrow.$phases = rows.map((r) => ({ t: r.t, f: r.f }));
+  const rg = tempRangeLo(); chGrow.options.scales.x.min = rg.lo; chGrow.options.scales.x.max = rg.hi;
   chGrow.update('none');
 }
 
@@ -664,7 +669,7 @@ function showTab(name) {
 
 function wire() {
   document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
-  $('tempRange').addEventListener('change', updateTempChart);
+  $('tempRange').addEventListener('change', () => { updateTempChart(); updateGrowChart(); });
   const sel0 = serSel();
   document.querySelectorAll('#serSel input').forEach((c) => {
     c.checked = sel0.includes(c.dataset.ser);

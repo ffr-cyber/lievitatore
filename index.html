@@ -77,24 +77,15 @@
       </div>
 
       <div class="card">
-        <h2>Curva di crescita</h2>
-        <div class="chart"><canvas id="chGrow"></canvas></div>
-        <p class="muted small">Volume (ml) mediato su circa mezz'ora (i punti chiari sono le misure grezze) e crescita dV/dt. Le fasce colorate indicano la fase riconosciuta.</p>
-        <div class="grid g3">
-          <div class="card metric"><div class="label">Volume iniziale</div><div id="mV0" class="val">—</div><div class="muted">ml</div></div>
-          <div class="card metric"><div class="label">Volume attuale</div><div id="mVol" class="val">—</div><div id="mV" class="muted"></div></div>
-          <div class="card metric"><div class="label">Crescita dV/dt</div><div id="mS" class="val">—</div><div class="muted">volumi / ora</div></div>
-        </div>
-      </div>
-
-      <div class="card">
         <div class="row between wrap">
-          <h2>Temperatura e stato caldo/freddo</h2>
+          <h2>Crescita e temperatura</h2>
           <select id="tempRange" aria-label="Intervallo">
-            <option value="6">ultime 6 h</option><option value="24" selected>ultime 24 h</option>
-            <option value="72">ultimi 3 giorni</option><option value="0">solo ciclo in corso</option>
+            <option value="0" selected>solo ciclo in corso</option><option value="6">ultime 6 h</option>
+            <option value="24">ultime 24 h</option><option value="72">ultimi 3 giorni</option>
           </select>
         </div>
+        <div class="chart"><canvas id="chGrow"></canvas></div>
+        <p class="muted small">Volume (ml) mediato su circa mezz'ora (punti chiari = misure grezze) e crescita dV/dt. Le fasce colorate indicano la fase riconosciuta.</p>
         <div class="chips" id="serSel" role="group" aria-label="Grandezze da mostrare">
           <label class="chk"><input type="checkbox" data-ser="0" checked><i style="background:var(--c-dht)"></i>DHT11</label>
           <label class="chk"><input type="checkbox" data-ser="4"><i style="background:var(--c-gov)"></i>Govee</label>
@@ -104,8 +95,11 @@
         </div>
         <div class="chart"><canvas id="chTemp"></canvas></div>
         <div id="stWrap" class="chart st-chart"><canvas id="chSt"></canvas></div>
-        <p class="muted small">Stato: rosso = resistenza richiesta, blu = freddo richiesto, grigio = niente.</p>
+        <p class="muted small">Stato: rosso = resistenza richiesta, blu = freddo richiesto, grigio = niente. I tre grafici hanno lo stesso asse dei tempi.</p>
         <div class="grid g3">
+          <div class="card metric"><div class="label">Volume iniziale</div><div id="mV0" class="val">—</div><div class="muted">ml</div></div>
+          <div class="card metric"><div class="label">Volume attuale</div><div id="mVol" class="val">—</div><div id="mV" class="muted"></div></div>
+          <div class="card metric"><div class="label">Crescita dV/dt</div><div id="mS" class="val">—</div><div class="muted">volumi / ora</div></div>
           <div class="card metric"><div class="label">Setpoint</div><div id="mTset" class="val">—</div><div id="mTreq" class="muted"></div></div>
           <div class="card metric"><div class="label">Govee (cella)</div><div id="mTg" class="val">—</div><div id="mTgSub" class="muted"></div></div>
           <div class="card metric"><div class="label">Potenza ciabatta</div><div id="mPow" class="val">—</div><div id="mVolt" class="muted"></div></div>
@@ -324,6 +318,6 @@
 </form></dialog>
 
 <div id="toast" class="toast" role="status" hidden></div>
-<script type="module" src="app.js?v=m10"></script>
+<script type="module" src="app.js?v=m11"></script>
 </body>
 </html>
