@@ -1,6 +1,6 @@
 // app.js - interfaccia del lievitatore
 import { openDb } from './db.js?v=m8';
-import { MP, TLIM, SHAPE, doseAcc, doseStats, calibrate, predictHours, predictCurve, usableRuns, fitCurve, curveV, advise, health, coverage, nextTests, T_BANDS, REF_1_1 } from './model.js?v=m5';
+import { MP, TLIM, SHAPE, doseAcc, doseStats, doughMass, rhoAdditive, densityK, volumeSuggerito, calibrate, predictHours, predictCurve, usableRuns, fitCurve, curveV, advise, health, coverage, nextTests, T_BANDS, REF_1_1 } from './model.js?v=m6';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -283,6 +283,22 @@ function renderNext(L) {
   box.className = ''; box.innerHTML = out.join('');
 }
 
+// ---- nuovo rinfresco: masse dell'impasto e volume iniziale consigliato
+function renderMix() {
+  const R = +$('fR').value, idr = +$('fIdr').value, S = +$('fStarter').value, box = $('fMix');
+  if (!(S > 0)) { box.innerHTML = ''; return; }
+  const d = doughMass(S, R, idr), dk = densityK(S_runs()), rho = rhoAdditive(S, R, idr) * dk.k, vol = volumeSuggerito(S, R, idr, dk.k);
+  const manual = $('fVol0').dataset.manual === '1';
+  box.innerHTML = `<div class="grid g3">
+    <div class="card metric"><div class="label">Farina</div><div class="val">${fmt(d.F, 0)} g</div><div class="muted">acqua ${fmt(d.W, 0)} g</div></div>
+    <div class="card metric"><div class="label">Massa totale</div><div class="val">${fmt(d.M, 0)} g</div><div class="muted">${fmt(d.x * 100, 1)}% di lievito sul totale · ${fmt(d.xFarina * 100, 0)}% sulla farina</div></div>
+    <div class="card metric"><div class="label">Volume consigliato</div><div class="val">${fmt(vol, 0)} ml</div><div class="muted">densità ${fmt(rho, 2)} g/ml${dk.n ? ` · calibrata su ${dk.n} ciclo${dk.n > 1 ? 'i' : ''}` : ' · stima da farina, acqua e lievito'}</div></div></div>
+    ${manual && Math.abs(+$('fVol0').value - vol) > 1 ? '<p class="small muted">Hai scritto un volume diverso da quello calcolato: <button type="button" id="btnVolAuto" class="btn small">usa il calcolato</button></p>' : ''}`;
+  if (!manual) $('fVol0').value = Math.round(vol);
+  const b = $('btnVolAuto'); if (b) b.onclick = () => { $('fVol0').dataset.manual = ''; renderMix(); };
+}
+const S_runs = () => S.runs;
+
 // ---- nuovo rinfresco: previsione bidirezionale (tempo <-> temperatura)
 function renderNuovoForecast() {
   const R = +$('fR').value, idr = +$('fIdr').value, cal = getCal();
@@ -556,7 +572,7 @@ async function startRun(ev) {
   const usePre = fc.preOn && fc.preT >= 18 && fc.preH > 0;
   const btn = $('btnAvvia'); btn.disabled = true; btn.textContent = 'Invio alla scheda…';
   const id = 'r' + new Date().toISOString().replace(/\D/g, '').slice(0, 12);
-  const meta = { id, status: 'running', created: Date.now(), start: Date.now(), ratio: R, idr, starterG: starter || null, flour: $('fFlour').value.trim(),
+  const meta = { id, status: 'running', created: Date.now(), start: Date.now(), ratio: R, idr, starterG: starter || null, ...(starter > 0 ? (() => { const dm = doughMass(starter, R, idr); return { flourG: +dm.F.toFixed(1), waterG: +dm.W.toFixed(1), massTot: +dm.M.toFixed(1) }; })() : {}), flour: $('fFlour').value.trim(),
     vol0, tInit: $('fTinit').value ? +$('fTinit').value : null, plan, oreTarget: plan === 'durata' ? ore : null, tset: plan === 'fissa' ? tset : null, notes: $('fNotes').value.trim() };
   if (usePre) meta.preheat = { t: fc.preT, h: fc.preH, until: Date.now() + fc.preH * 3600e3, plan, tfinal: plan === 'fissa' ? tset : Math.round(fc.T * 2) / 2, endAt: Date.now() + ore * 3600e3, done: false };
   try {
@@ -699,7 +715,7 @@ function showTab(name) {
   document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
   window.scrollTo(0, 0);
   if (name === 'ora') { requestAnimationFrame(() => { chTemp.resize(); chSt.resize(); chGrow.resize(); }); camTick(); }
-  if (name === 'nuovo') renderNuovoForecast();
+  if (name === 'nuovo') { renderMix(); renderNuovoForecast(); }
   if (name === 'storico') { renderRuns(); renderCompare(); requestAnimationFrame(() => { chCmp.resize(); chCmpT.resize(); }); }
   if (name === 'consigli') { if (!$('cTarget').value) { $('cTarget').value = dtLocal(Date.now() + 10 * 3600e3); $('cFrom').value = dtLocal(Date.now()); } renderAdvice(); requestAnimationFrame(() => chAdv.resize()); }
 }
@@ -725,6 +741,9 @@ function wire() {
   });
   $('formNuovo').addEventListener('submit', startRun);
   ['fR', 'fIdr', 'fOre', 'fTset', 'fPre', 'fPreT', 'fPreH'].forEach((i) => $(i).addEventListener('input', renderNuovoForecast));
+  ['fR', 'fIdr', 'fStarter'].forEach((i) => $(i).addEventListener('input', renderMix));
+  $('fVol0').addEventListener('input', () => { $('fVol0').dataset.manual = $('fVol0').value ? '1' : ''; renderMix(); });
+  renderMix();
   document.querySelectorAll('input[name=plan]').forEach((e) => e.addEventListener('change', renderNuovoForecast));
   $('btnPiu').addEventListener('click', () => { showTab('nuovo'); if (S.live?.run) toast('C\'è un ciclo in corso: terminalo prima di avviarne un altro'); });
   $('btnSetp').addEventListener('click', openSetp);

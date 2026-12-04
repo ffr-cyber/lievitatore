@@ -231,3 +231,25 @@ export function bestOption(opts) {
   const pool = ok.length ? ok : opts;
   return [...pool].sort((a, b) => (Math.abs(a.T - 26) - Math.abs(b.T - 26)) - 0.4 * (b.n - a.n))[0];
 }
+
+// ---------------------------------------------------------------- impasto: masse e volume
+// Rapporto 1:R = lievito : farina in peso; acqua = idr % della farina. Volume stimato per additivita' dei volumi
+// (lievito ~1,1 g/ml, farina nell'impasto ~1,45 g/ml, acqua 1,0), corretto con un fattore k calibrato sui cicli che hanno massa e volume iniziale registrati.
+export const RHO = { starter: 1.1, flour: 1.45, water: 1.0 };
+export function doughMass(S, R, idr) {
+  const F = S * R, W = F * idr / 100, M = S + F + W;
+  return { S, F, W, M, x: M > 0 ? S / M : NaN, xFarina: F > 0 ? S / F : NaN };
+}
+export function rhoAdditive(S, R, idr) {
+  const d = doughMass(S, R, idr);
+  return d.M / (S / RHO.starter + d.F / RHO.flour + d.W / RHO.water);
+}
+export function densityK(runs) {
+  const v = runs.filter((r) => r.massTot > 0 && r.vol0 > 0 && r.starterG > 0 && r.ratio > 0 && r.idr > 0 && r.status !== 'cancelled')
+    .map((r) => (r.massTot / r.vol0) / rhoAdditive(r.starterG, r.ratio, r.idr)).filter((x) => x > 0.5 && x < 1.6);
+  if (!v.length) return { k: 1, n: 0 };
+  const med = median(v); return { k: v.length >= 2 ? med : (med + 1) / 2, n: v.length };
+}
+export function volumeSuggerito(S, R, idr, k = 1) {
+  const d = doughMass(S, R, idr); return d.M / (rhoAdditive(S, R, idr) * k);
+}
