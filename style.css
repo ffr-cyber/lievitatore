@@ -104,3 +104,5 @@ input:disabled { background: var(--line); color: var(--muted); cursor: not-allow
 .lv-bad { color: var(--err); } .lv-warn { color: var(--heat); } .lv-ok { color: var(--ok, #2c8a57); }
 .mix { margin: 4px 0 10px; } .mix .grid { margin: 8px 0; }
 .btn.small { padding: 2px 10px; font-size: .85rem; }
+.tbl { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.tbl th, .tbl td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line, #8883); }

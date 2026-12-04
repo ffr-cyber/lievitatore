@@ -167,7 +167,7 @@
         </fieldset>
         <fieldset>
           <legend>Quando è pronto</legend>
-          <label class="inline"><input id="fCold" type="checkbox" checked> Raffredda in automatico: porta la cella a <input id="fColdT" type="number" min="4" max="18" step="0.5" value="7" class="short"> °C quando l'avanzamento arriva al <input id="fColdP" type="number" min="60" max="130" step="5" value="100" class="short"> %</label>
+          <label class="inline"><input id="fCold" type="checkbox" checked> Raffredda in automatico: porta la cella a <input id="fColdT" type="number" min="4" max="18" step="0.5" value="7" class="short"> °C quando la velocità di crescita scende al <input id="fColdP" type="number" min="20" max="90" step="5" value="50" class="short"> % del massimo <span class="muted small">(sperimentale: 100% = ancora al massimo, 0% = ferma)</span></label>
           <p class="muted small">100% = fine della fase esponenziale, il momento giusto per rinfrescare; il picco è verso il 110%. Scatta solo se il volume è già salito (almeno ×1,5), oppure se la scheda segnala il picco. Il lievito resta al freddo finché non lo rinfreschi. Lo comanda questa pagina: tienila aperta. Puoi cambiare tutto durante il ciclo da «Al pronto: frigo».</p>
         </fieldset>
         <label>Note<textarea id="fNotes" rows="2" maxlength="300"></textarea></label>
@@ -183,6 +183,11 @@
         <h2>Cicli registrati</h2>
         <p id="stNone" class="muted">Nessun ciclo concluso.</p>
         <div id="runList" class="runs"></div>
+      </div>
+      <div class="card" id="refrCard" hidden>
+        <h2>Punto di rinfresco e ripartenza</h2>
+        <p class="muted small">Per ogni ciclo: a che velocità di crescita (% del massimo) e a che volume hai rinfrescato, e quanta dose termica ha poi richiesto il ciclo successivo per arrivare a ×1,3 (più è bassa, più il lievito è ripartito in fretta). Serve a trovare la soglia giusta.</p>
+        <div id="refrTab"></div>
       </div>
       <div class="card" id="cmpCard" hidden>
         <h2>Confronto curve</h2>
@@ -336,7 +341,7 @@
   <p class="muted small">Quando l'avanzamento raggiunge la soglia (e il volume è già salito) la cella passa alla temperatura del frigo e il lievito aspetta lì il rinfresco. Soglia 100% = fine fase esponenziale.</p>
   <label class="inline"><input id="cdOn" type="checkbox"> Attivo</label>
   <label class="inline">Temperatura <input id="cdT" type="number" min="4" max="18" step="0.5" class="short"> °C</label>
-  <label class="inline">Soglia di avanzamento <input id="cdP" type="number" min="60" max="130" step="5" class="short"> %</label>
+  <label class="inline">Velocità di crescita scesa al <input id="cdP" type="number" min="20" max="90" step="5" class="short"> % del massimo</label>
   <p id="cdMsg" class="muted small"></p>
   <div class="row end"><button class="btn" value="no" formnovalidate>Annulla</button><button id="cdOk" class="btn primary" value="si">Salva</button></div>
 </form></dialog>
@@ -346,6 +351,6 @@
 </form></dialog>
 
 <div id="toast" class="toast" role="status" hidden></div>
-<script type="module" src="app.js?v=m19"></script>
+<script type="module" src="app.js?v=m21"></script>
 </body>
 </html>

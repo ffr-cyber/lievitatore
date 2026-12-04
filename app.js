@@ -136,22 +136,33 @@ function smoothVol(rows, halfMin = 15) {
   }
   return out;
 }
+function velSeries(sm, v0) {                          // velocita' = variazione della curva media su 40 min, in volumi/ora
+  const d = [], K = 20 * 60e3;
+  for (let i = 0, a = 0, b = 0; i < sm.length; i++) {
+    while (sm[a].t < sm[i].t - K) a++;
+    while (b < sm.length - 1 && sm[b + 1].t <= sm[i].t + K) b++;
+    if (sm[b].t - sm[a].t > 10 * 60e3) d.push({ x: sm[i].t, y: ((sm[b].v - sm[a].v) / v0) / ((sm[b].t - sm[a].t) / 3600e3) });
+  }
+  return d;
+}
+// punto di rinfresco sulla curva: velocita' attuale / velocita' massima, dopo che il massimo e' passato
+function rateRel(d) {
+  if (!d || d.length < 8) return null;
+  let im = 0; d.forEach((p, i) => { if (p.y > d[im].y) im = i; });
+  const vmax = d[im].y, now = d[d.length - 1].y;
+  if (!(vmax > 0.04)) return null;
+  return { rel: now / vmax, vmax, now, passed: im < d.length - 3 };
+}
 function updateGrowChart() {
   const rows = S.runSeries.filter((r) => num(r.vol));
   const run = S.runs.find((r) => r.id === S.growRunId), v0 = run?.vol0 || (rows[0] && rows[0].vol) || 100;
   const sm = rows.length > 2 ? smoothVol(rows) : [];
   chGrow.data.datasets[0].data = sm.map((r) => ({ x: r.t, y: r.v }));
   chGrow.data.datasets[2].data = rows.filter((_, i) => i % 3 === 0).map((r) => ({ x: r.t, y: r.vol }));
-  const d = [], K = 20 * 60e3;                             // velocita' = variazione della curva media su 40 min, in volumi/ora
-  for (let i = 0, a = 0, b = 0; i < sm.length; i++) {
-    while (sm[a].t < sm[i].t - K) a++;
-    while (b < sm.length - 1 && sm[b + 1].t <= sm[i].t + K) b++;
-    if (sm[b].t - sm[a].t > 10 * 60e3) d.push({ x: sm[i].t, y: ((sm[b].v - sm[a].v) / v0) / ((sm[b].t - sm[a].t) / 3600e3) });
-  }
-  // ritardo: tratto non misurato, disegnato tratteggiato dal rinfresco alla prima misura
+  const d = velSeries(sm, v0);
   chGrow.data.datasets[3].data = run?.delayH > 0 ? [{ x: run.start - run.delayH * 3600e3, y: v0 }, ...(sm.length ? [{ x: sm[0].t, y: sm[0].v }] : [])] : [];
   Object.assign(chGrow.data.datasets[3], { borderColor: css('--accent') });
-  chGrow.data.datasets[1].data = d; S.sGrow = d.length ? d[d.length - 1].y : null;
+  S.growD = d; chGrow.data.datasets[1].data = d; S.sGrow = d.length ? d[d.length - 1].y : null;
   chGrow.$phases = rows.map((r) => ({ t: r.t, f: r.f }));
   const rg = tempRangeLo(); chGrow.options.scales.x.min = rg.lo; chGrow.options.scales.x.max = rg.hi;
   chGrow.update('none');
@@ -375,28 +386,34 @@ async function coldTick(L, run) {
   const ac = run?.autoCold;
   if (!ac || !ac.on || ac.done || cold.busy || L.run !== run.id) return;
   if (run.preheat && !run.preheat.done) return;
-  const P = progress(L), grown = num(L.V) && L.V >= 1.5;
-  if (!((P >= (ac.at || 100) / 100 && grown) || FASI_PICCO.includes(L.fase))) return;
+  const P = progress(L), rr = rateRel(S.growD);
+  let fire = FASI_PICCO.includes(L.fase);
+  if (ac.mode === 'vel') {                          // nuovo criterio: velocita' di crescita scesa al x% del massimo (dopo il massimo), volume >= x1,3, per almeno 10 min
+    const ok = rr && rr.passed && rr.rel <= (ac.at || 50) / 100 && num(L.V) && L.V >= 1.3;
+    if (ok) { cold.since = cold.since || Date.now(); if (Date.now() - cold.since >= 600e3) fire = true; } else cold.since = 0;
+  } else fire = fire || (P >= (ac.at || 100) / 100 && num(L.V) && L.V >= 1.5);
+  if (!fire) return;
   cold.busy = true;
   try {
     const T = Math.min(18, Math.max(4, ac.t || 7));
     const r = await db.sendCmd('setpoint', { tset: T });
     if (r.ok) {
-      await db.updateRun(run.id, { 'autoCold/done': true, 'autoCold/doneAt': Date.now(), 'autoCold/from': num(L.tset) ? L.tset : null });
+      await db.updateRun(run.id, { 'autoCold/done': true, 'autoCold/doneAt': Date.now(), 'autoCold/from': num(L.tset) ? L.tset : null, 'autoCold/rel': rr ? +rr.rel.toFixed(3) : null, 'autoCold/V': num(L.V) ? +L.V.toFixed(3) : null, 'autoCold/P': +P.toFixed(3) });
       toast(`Pronto: cella portata a ${fmt(T, 1)} °C`);
-      logEv('autocold', 'act', 'Cella portata al freddo', `Avanzamento ${fmt(P * 100, 0)}% (×${fmt(L.V, 2)}): setpoint a ${fmt(T, 1)} °C. Rinfresca quando puoi.`, 'rinfresco', { run: run.id });
+      logEv('autocold', 'act', 'Cella portata al freddo', `Velocità di crescita al ${rr ? fmt(rr.rel * 100, 0) : '—'}% del massimo (×${fmt(L.V, 2)}): setpoint a ${fmt(T, 1)} °C. Rinfresca quando puoi.`, 'rinfresco', { run: run.id });
     }
   } finally { cold.busy = false; }
 }
+const rateInfoNow = () => rateRel(S.growD);
 function renderCold(L, run) {
   const b = $('btnCold'), info = $('coldInfo'), ac = run?.autoCold;
   b.hidden = !run; if (!run) { info.textContent = ''; return; }
-  info.textContent = ac?.on ? (ac.done ? `Raffreddamento automatico: cella portata a ${fmt(ac.t, 1)} °C alle ${hhmm(ac.doneAt)}.` : `Al pronto (avanzamento ${fmt(ac.at, 0)}%) la cella passa a ${fmt(ac.t, 1)} °C.`) : 'Raffreddamento automatico non attivo.';
+  info.textContent = ac?.on ? (ac.done ? `Raffreddamento automatico: cella portata a ${fmt(ac.t, 1)} °C alle ${hhmm(ac.doneAt)}.` : (ac.mode === 'vel' ? `Quando la velocità di crescita scende al ${fmt(ac.at, 0)}% del massimo la cella passa a ${fmt(ac.t, 1)} °C.${(() => { const r = rateInfoNow(); return r ? ` Ora è al ${fmt(Math.max(0, r.rel) * 100, 0)}%${r.passed ? '' : ' (sta ancora accelerando)'}.` : ''; })()}` : `Al pronto (avanzamento ${fmt(ac.at, 0)}%) la cella passa a ${fmt(ac.t, 1)} °C.`)) : 'Raffreddamento automatico non attivo.';
 }
 function openCold() {
   const run = S.runs.find((r) => r.id === S.live?.run); if (!run) return;
   const ac = run.autoCold || {};
-  $('cdOn').checked = !!ac.on && !ac.done; $('cdT').value = ac.t || 7; $('cdP').value = ac.at || 100;
+  $('cdOn').checked = !!ac.on && !ac.done; $('cdT').value = ac.t || 7; $('cdP').value = ac.mode === 'vel' ? ac.at : 50;
   $('cdMsg').textContent = ac.done ? 'Il raffreddamento è già scattato: se lo riattivi, scatterà di nuovo al prossimo controllo.' : '';
   $('dlgCold').showModal();
 }
@@ -404,9 +421,9 @@ async function saveCold(ev) {
   if (ev.submitter?.value !== 'si') return;
   const run = S.runs.find((r) => r.id === S.live?.run); if (!run) return;
   const t = +$('cdT').value, at = +$('cdP').value;
-  if (!(t >= 4 && t <= 18) || !(at >= 60 && at <= 130)) { toast('Temperatura 4–18 °C, soglia 60–130%'); return; }
-  await db.updateRun(run.id, { 'autoCold/on': $('cdOn').checked, 'autoCold/t': t, 'autoCold/at': at, 'autoCold/done': false });
-  toast($('cdOn').checked ? `Al pronto: ${fmt(t, 1)} °C (soglia ${fmt(at, 0)}%)` : 'Raffreddamento automatico disattivato');
+  if (!(t >= 4 && t <= 18) || !(at >= 20 && at <= 90)) { toast('Temperatura 4–18 °C, velocità 20–90% del massimo'); return; }
+  await db.updateRun(run.id, { 'autoCold/on': $('cdOn').checked, 'autoCold/t': t, 'autoCold/at': at, 'autoCold/mode': 'vel', 'autoCold/done': false });
+  toast($('cdOn').checked ? `Raffreddamento a ${fmt(t, 1)} °C quando la velocità scende al ${fmt(at, 0)}% del massimo` : 'Raffreddamento automatico disattivato');
 }
 
 // ---- piano a durata: la pagina riadatta il setpoint ogni 10 minuti per arrivare al pronto all'ora scelta
@@ -635,13 +652,13 @@ async function startRun(ev) {
   if (!(vol0 >= 20 && vol0 <= 2000)) return (msg.textContent = 'Inserisci il volume iniziale in ml (20–2000).');
   if (plan === 'durata' && !(ore >= 2 && ore <= 48)) return (msg.textContent = 'La durata deve essere tra 2 e 48 ore.');
   if (plan === 'fissa' && !(tset >= 4 && tset <= MP.tsetMax)) return (msg.textContent = `La temperatura deve essere tra 4 e ${MP.tsetMax} °C.`);
-  if ($('fCold').checked && !(+$('fColdT').value >= 4 && +$('fColdT').value <= 18 && +$('fColdP').value >= 60 && +$('fColdP').value <= 130)) return (msg.textContent = 'Raffreddamento automatico: temperatura 4–18 °C e soglia 60–130%.');
+  if ($('fCold').checked && !(+$('fColdT').value >= 4 && +$('fColdT').value <= 18 && +$('fColdP').value >= 60 && +$('fColdP').value <= 130)) return (msg.textContent = 'Raffreddamento automatico: temperatura 4–18 °C e velocità 20–90% del massimo.');
   const usePre = fc.preOn && fc.preT >= 18 && fc.preH > 0;
   const btn = $('btnAvvia'); btn.disabled = true; btn.textContent = 'Invio alla scheda…';
   const id = 'r' + new Date().toISOString().replace(/\D/g, '').slice(0, 12);
   const meta = { id, status: 'running', created: Date.now(), start: Date.now(), ratio: R, idr, starterG: starter || null, ...(starter > 0 ? (() => { const dm = doughMass(starter, R, idr); return { flourG: +dm.F.toFixed(1), waterG: +dm.W.toFixed(1), massTot: +dm.M.toFixed(1) }; })() : {}), flour: $('fFlour').value.trim(),
     vol0, tInit: $('fTinit').value ? +$('fTinit').value : null, plan, oreTarget: plan === 'durata' ? ore : null, tset: plan === 'fissa' ? tset : null, notes: $('fNotes').value.trim(), delayH: delayInfo(getCal()).h || null, delayT: delayInfo(getCal()).h > 0 ? +delayInfo(getCal()).T.toFixed(1) : null, delayDose: +delayInfo(getCal()).dose.toFixed(2) || null,
-    autoCold: $('fCold').checked ? { on: true, at: +$('fColdP').value || 100, t: +$('fColdT').value || 7, done: false } : { on: false } };
+    autoCold: $('fCold').checked ? { on: true, mode: 'vel', at: +$('fColdP').value || 50, t: +$('fColdT').value || 7, done: false } : { on: false } };
   if (usePre) meta.preheat = { t: fc.preT, h: fc.preH, until: Date.now() + fc.preH * 3600e3, plan, tfinal: plan === 'fissa' ? tset : Math.round(fc.T * 2) / 2, endAt: Date.now() + ore * 3600e3, done: false };
   try {
     await db.saveRun(id, meta);
@@ -670,6 +687,9 @@ async function finishRun() {
       rating: $('eRate').value ? +$('eRate').value : null, endNotes: $('eNotes').value.trim(),
       fit: fit && fit.rmse < 0.12 ? { A: +fit.A.toFixed(3), k: +fit.k.toFixed(3), tm: +fit.tm.toFixed(3), readyH: +fit.readyH.toFixed(3), rmse: +fit.rmse.toFixed(4), peakH: +fit.peakH.toFixed(2), peakV: +fit.peakV.toFixed(3) } : null,
       dose: doseStats(rows, run.vol0, run.start, run.delayDose || 0),
+      refr: (() => { const ac = run.autoCold; if (ac?.done && ac.rel != null) return { rel: ac.rel, V: ac.V, src: 'auto', at: ac.doneAt };
+        const sm = rows.filter((x) => num(x.vol)).length > 2 ? smoothVol(rows.filter((x) => num(x.vol))) : [], rr = rateRel(velSeries(sm, run.vol0 || 100));
+        return { rel: rr ? +rr.rel.toFixed(3) : null, V: num(L.V) ? +L.V.toFixed(3) : null, src: 'fine', at: Date.now() }; })(),
       readyH: fr ? (fr.t - run.start) / 3600e3 : null, peakV: Math.max(...rows.map((x) => x.vf || 0), 0) || null,
       tMean: ti.length ? ti.reduce((a, b) => a + b, 0) / ti.length : null, areaUsed: L.area });
     if ($('eCal').checked && num(dh) && dh > 8) {
@@ -692,6 +712,10 @@ function renderRuns() {
     <div class="row"><label class="inline small"><input type="checkbox" data-cmp="${esc(r.id)}" ${S.cmpSel.has(r.id) ? 'checked' : ''}> confronta</label>
       <span class="acts"><button class="btn" data-csv="${esc(r.id)}">CSV</button><button class="btn" data-del="${esc(r.id)}" ${r.status === 'running' ? 'disabled' : ''}>Elimina</button></span></div>
   </div>`).join('');
+  const done = [...S.runs].filter((r) => r.status === 'done').sort((x, y) => x.start - y.start);
+  const rows = done.map((r, i) => ({ r, n: done[i + 1] })).filter((x) => x.r.refr && x.r.refr.rel != null);
+  $('refrCard').hidden = rows.length === 0;
+  $('refrTab').innerHTML = rows.length ? `<table class="tbl"><tr><th>Ciclo</th><th>Velocità al rinfresco</th><th>Volume</th><th>Ripartenza (ciclo dopo)</th></tr>${rows.map(({ r, n }) => `<tr><td>${esc(runTitle(r))}</td><td>${fmt(Math.max(0, r.refr.rel) * 100, 0)}% del massimo${r.refr.src === 'auto' ? ' (freddo auto)' : ''}</td><td>${num(r.refr.V) ? '×' + fmt(r.refr.V, 2) : '—'}</td><td>${n?.dose?.d13 != null ? fmt(n.dose.d13, 1) + ' h-eq a ×1,3' : '—'}</td></tr>`).join('')}</table>` : '';
 }
 async function seriesOf(id) {
   if (!S.cmpCache.has(id)) S.cmpCache.set(id, await db.series(id, 5000));
