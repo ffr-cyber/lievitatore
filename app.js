@@ -288,7 +288,7 @@ function renderNext(L) {
 }
 
 // ---- nuovo rinfresco: masse dell'impasto e volume iniziale consigliato
-const dosi = () => $('fModo').value === 'dosi';
+const dosi = () => document.querySelector('input[name=modo]:checked').value === 'dosi';
 const getStarter = () => (dosi() ? +$('fGs').value : +$('fStarter').value);
 const getR = () => (dosi() ? +$('fGf').value / +$('fGs').value : $('fR').value === 'custom' ? +$('fRc').value : +$('fR').value);
 const getIdr = () => (dosi() ? (100 * +$('fGw').value) / +$('fGf').value : $('fIdr').value === 'custom' ? +$('fIdrc').value : +$('fIdr').value);
@@ -808,8 +808,9 @@ function wire() {
     cmd('tara', {}, 'Tara eseguita');
   });
   $('formNuovo').addEventListener('submit', startRun);
-  ['fModo', 'fGs', 'fGf', 'fGw', 'fR', 'fRc', 'fIdr', 'fIdrc', 'fDelay', 'fTinit', 'fOre', 'fTset', 'fPre', 'fPreT', 'fPreH'].forEach((i) => $(i).addEventListener('input', renderNuovoForecast));
-  ['fModo', 'fGs', 'fGf', 'fGw', 'fR', 'fRc', 'fIdr', 'fIdrc', 'fStarter'].forEach((i) => $(i).addEventListener('input', renderMix));
+  ['fGs', 'fGf', 'fGw', 'fR', 'fRc', 'fIdr', 'fIdrc', 'fDelay', 'fTinit', 'fOre', 'fTset', 'fPre', 'fPreT', 'fPreH'].forEach((i) => $(i).addEventListener('input', renderNuovoForecast));
+  document.querySelectorAll('input[name=modo]').forEach((r) => r.addEventListener('change', () => { renderMix(); renderNuovoForecast(); }));
+  ['fGs', 'fGf', 'fGw', 'fR', 'fRc', 'fIdr', 'fIdrc', 'fStarter'].forEach((i) => $(i).addEventListener('input', renderMix));
   $('fVol0').addEventListener('input', () => { $('fVol0').dataset.manual = $('fVol0').value ? '1' : ''; renderMix(); });
   renderMix();
   document.querySelectorAll('input[name=plan]').forEach((e) => e.addEventListener('change', renderNuovoForecast));

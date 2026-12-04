@@ -133,9 +133,12 @@
     <section id="tab-nuovo" class="tab" hidden>
       <form id="formNuovo" class="card" novalidate>
         <h2>Nuovo rinfresco</h2>
+        <fieldset>
+          <legend>Come descrivo il rinfresco</legend>
+          <label class="inline"><input type="radio" name="modo" value="rapporti" checked> Con percentuali: rapporto di rinfresco, % di acqua e dose di lievito</label>
+          <label class="inline"><input type="radio" name="modo" value="dosi"> Con le dosi usate: grammi di lievito, farina e acqua (calcolo tutto io)</label>
+        </fieldset>
         <div class="form-grid">
-          <label>Come inserisco il rinfresco
-            <select id="fModo"><option value="rapporti">Rapporto e % acqua</option><option value="dosi">Dosi usate (grammi)</option></select></label>
           <label id="lG1" hidden>Lievito usato (g)<input id="fGs" type="number" min="1" max="2000" step="0.1" placeholder="es. 50"></label>
           <label id="lG2" hidden>Farina aggiunta (g)<input id="fGf" type="number" min="1" max="5000" step="0.1" placeholder="es. 100"></label>
           <label id="lG3" hidden>Acqua aggiunta (g)<input id="fGw" type="number" min="1" max="5000" step="0.1" placeholder="es. 45"></label>
@@ -343,6 +346,6 @@
 </form></dialog>
 
 <div id="toast" class="toast" role="status" hidden></div>
-<script type="module" src="app.js?v=m18"></script>
+<script type="module" src="app.js?v=m19"></script>
 </body>
 </html>
