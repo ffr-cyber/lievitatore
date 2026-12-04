@@ -62,9 +62,10 @@
 
       <div class="card">
         <div class="row between wrap">
-          <div><h2>Ciclo in corso</h2><div id="endInfo" class="muted">Nessun ciclo attivo.</div></div>
+          <div><h2>Ciclo in corso</h2><div id="endInfo" class="muted">Nessun ciclo attivo.</div><div id="coldInfo" class="muted small"></div></div>
           <div class="row wrap">
             <button id="btnSetp" class="btn" hidden>Modifica setpoint</button>
+            <button id="btnCold" class="btn" hidden>Al pronto: frigo</button>
             <button id="btnFine" class="btn danger" hidden>Termina</button>
             <button id="btnPiu" class="btn primary plus" type="button" title="Nuova lievitazione" aria-label="Nuova lievitazione">+</button>
           </div>
@@ -152,6 +153,11 @@
             <label class="inline"><input id="fPre" type="checkbox" checked> Lievitazione fredda (&lt;18 °C): parti prima a <input id="fPreT" type="number" min="18" max="29" step="0.5" value="26" class="short"> °C per <input id="fPreH" type="number" min="0.25" max="6" step="0.25" value="1" class="short"> ore</label>
             <p class="muted small">Serve a svegliare il lievito prima del freddo. Il passaggio alla temperatura finale lo comanda questa pagina: tienila aperta (anche in background) altrimenti il passaggio avviene alla prossima apertura.</p>
           </div>
+        </fieldset>
+        <fieldset>
+          <legend>Quando è pronto</legend>
+          <label class="inline"><input id="fCold" type="checkbox" checked> Raffredda in automatico: porta la cella a <input id="fColdT" type="number" min="4" max="18" step="0.5" value="7" class="short"> °C quando l'avanzamento arriva al <input id="fColdP" type="number" min="60" max="130" step="5" value="100" class="short"> %</label>
+          <p class="muted small">100% = fine della fase esponenziale, il momento giusto per rinfrescare; il picco è verso il 110%. Scatta solo se il volume è già salito (almeno ×1,5), oppure se la scheda segnala il picco. Il lievito resta al freddo finché non lo rinfreschi. Lo comanda questa pagina: tienila aperta. Puoi cambiare tutto durante il ciclo da «Al pronto: frigo».</p>
         </fieldset>
         <label>Note<textarea id="fNotes" rows="2" maxlength="300"></textarea></label>
         <p id="nuovoMsg" class="err" role="alert"></p>
@@ -313,12 +319,21 @@
   <p id="spMsg" class="muted"></p>
   <div class="row end"><button class="btn" value="no" formnovalidate>Annulla</button><button id="spOk" class="btn primary" value="si">Conferma</button></div>
 </form></dialog>
+<dialog id="dlgCold"><form method="dialog" class="dlg" id="formCold">
+  <h2>Al pronto: raffreddamento automatico</h2>
+  <p class="muted small">Quando l'avanzamento raggiunge la soglia (e il volume è già salito) la cella passa alla temperatura del frigo e il lievito aspetta lì il rinfresco. Soglia 100% = fine fase esponenziale.</p>
+  <label class="inline"><input id="cdOn" type="checkbox"> Attivo</label>
+  <label class="inline">Temperatura <input id="cdT" type="number" min="4" max="18" step="0.5" class="short"> °C</label>
+  <label class="inline">Soglia di avanzamento <input id="cdP" type="number" min="60" max="130" step="5" class="short"> %</label>
+  <p id="cdMsg" class="muted small"></p>
+  <div class="row end"><button class="btn" value="no" formnovalidate>Annulla</button><button id="cdOk" class="btn primary" value="si">Salva</button></div>
+</form></dialog>
 <dialog id="dlgConf"><form method="dialog" class="dlg">
   <h2 id="cfTitle"></h2><div id="cfBody"></div>
   <div class="row end"><button class="btn" value="no">Annulla</button><button id="cfOk" class="btn primary" value="si">Conferma</button></div>
 </form></dialog>
 
 <div id="toast" class="toast" role="status" hidden></div>
-<script type="module" src="app.js?v=m13"></script>
+<script type="module" src="app.js?v=m14"></script>
 </body>
 </html>

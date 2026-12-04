@@ -324,6 +324,7 @@ function renderNuovoForecast() {
   $('preBox').hidden = !cold;
   if (Number.isFinite(T) && Number.isFinite(ore)) {
     txt = `Previsione: fine fase esponenziale (da rinfrescare) ${fmtDur(ore)} dopo l'avvio, cioè alle ${hhmm(Date.now() + ore * 3600e3)}, a ${fmt(T, 1)} °C` + (preOn && cold ? ` (dopo ${fmtDur(preH)} a ${fmt(preT, 0)} °C)` : '') + `. Incertezza ±${fmt(cal.spread * 100, 0)}%.`;
+    if (T < 20) txt += ' Sotto 20 °C la previsione è meno affidabile: nei cicli freddi il ritardo è stato più lungo del previsto (fino a +30–80%).';
     if (T < TLIM.min) txt += ` Attenzione: sotto ${TLIM.min} °C la cella non arriva.`;
     if (T > TLIM.max) txt += ` Attenzione: oltre ${TLIM.max} °C la cella non arriva: serve più tempo.`;
   }
@@ -346,11 +347,53 @@ async function preheatTick(L, run) {
   } finally { pre.busy = false; }
 }
 
+// ---- al pronto: raffreddamento automatico (lo comanda la pagina)
+const cold = { busy: false };
+const FASI_PICCO = ['PRONTO', 'OLTRE APICE', 'DECADIMENTO'];
+async function coldTick(L, run) {
+  const ac = run?.autoCold;
+  if (!ac || !ac.on || ac.done || cold.busy || L.run !== run.id) return;
+  if (run.preheat && !run.preheat.done) return;
+  const P = progress(L), grown = num(L.V) && L.V >= 1.5;
+  if (!((P >= (ac.at || 100) / 100 && grown) || FASI_PICCO.includes(L.fase))) return;
+  cold.busy = true;
+  try {
+    const T = Math.min(18, Math.max(4, ac.t || 7));
+    const r = await db.sendCmd('setpoint', { tset: T });
+    if (r.ok) {
+      await db.updateRun(run.id, { 'autoCold/done': true, 'autoCold/doneAt': Date.now(), 'autoCold/from': num(L.tset) ? L.tset : null });
+      toast(`Pronto: cella portata a ${fmt(T, 1)} °C`);
+      logEv('autocold', 'act', 'Cella portata al freddo', `Avanzamento ${fmt(P * 100, 0)}% (×${fmt(L.V, 2)}): setpoint a ${fmt(T, 1)} °C. Rinfresca quando puoi.`, 'rinfresco', { run: run.id });
+    }
+  } finally { cold.busy = false; }
+}
+function renderCold(L, run) {
+  const b = $('btnCold'), info = $('coldInfo'), ac = run?.autoCold;
+  b.hidden = !run; if (!run) { info.textContent = ''; return; }
+  info.textContent = ac?.on ? (ac.done ? `Raffreddamento automatico: cella portata a ${fmt(ac.t, 1)} °C alle ${hhmm(ac.doneAt)}.` : `Al pronto (avanzamento ${fmt(ac.at, 0)}%) la cella passa a ${fmt(ac.t, 1)} °C.`) : 'Raffreddamento automatico non attivo.';
+}
+function openCold() {
+  const run = S.runs.find((r) => r.id === S.live?.run); if (!run) return;
+  const ac = run.autoCold || {};
+  $('cdOn').checked = !!ac.on && !ac.done; $('cdT').value = ac.t || 7; $('cdP').value = ac.at || 100;
+  $('cdMsg').textContent = ac.done ? 'Il raffreddamento è già scattato: se lo riattivi, scatterà di nuovo al prossimo controllo.' : '';
+  $('dlgCold').showModal();
+}
+async function saveCold(ev) {
+  if (ev.submitter?.value !== 'si') return;
+  const run = S.runs.find((r) => r.id === S.live?.run); if (!run) return;
+  const t = +$('cdT').value, at = +$('cdP').value;
+  if (!(t >= 4 && t <= 18) || !(at >= 60 && at <= 130)) { toast('Temperatura 4–18 °C, soglia 60–130%'); return; }
+  await db.updateRun(run.id, { 'autoCold/on': $('cdOn').checked, 'autoCold/t': t, 'autoCold/at': at, 'autoCold/done': false });
+  toast($('cdOn').checked ? `Al pronto: ${fmt(t, 1)} °C (soglia ${fmt(at, 0)}%)` : 'Raffreddamento automatico disattivato');
+}
+
 // ---- piano a durata: la pagina riadatta il setpoint ogni 10 minuti per arrivare al pronto all'ora scelta
 const plan = { busy: false, last: 0 };
 async function planTick(L, run) {
   if (!run || run.plan !== 'durata' || !(run.oreTarget > 0) || plan.busy || L.run !== run.id) return;
   if (run.preheat && !run.preheat.done) return;
+  if (run.autoCold?.done) return;
   if (Date.now() - plan.last < 600e3 || !num(L.tset) || L.fase === 'DECELERAZIONE' || L.fase === 'PRONTO') return;
   const rem = (run.start + run.oreTarget * 3600e3 - Date.now()) / 3600e3;
   if (rem < 0.4) return;
@@ -542,7 +585,7 @@ function renderLive() {
   $('btnFine').hidden = !L.run; $('btnSetp').hidden = !L.run;
   const run = S.runs.find((r) => r.id === L.run);
   $('endInfo').textContent = run ? `Avviato ${fmtDT(run.start)} · rapporto 1:${run.ratio} · acqua ${run.idr}%${run.preheat && !run.preheat.done ? ` · preriscaldo a ${run.preheat.t} °C fino alle ${fmtClock(run.preheat.until)}` : ''}` : 'Nessun ciclo attivo.';
-  preheatTick(L, run); planTick(L, run);
+  preheatTick(L, run); planTick(L, run); coldTick(L, run); renderCold(L, run);
   $('taraVal').textContent = num(L.dTara) ? `${fmt(L.dTara, 0)} mm` : 'non eseguita';
   if (document.activeElement !== $('sArea') && num(L.area) && !$('sArea').value) $('sArea').value = L.area;
   $('devInfo').textContent = `Firmware ${L.fw || '—'} · IP ${L.ip || '—'} · segnale ${L.rssi ?? '—'} dBm · modo ${L.mode}`;
@@ -569,11 +612,13 @@ async function startRun(ev) {
   if (!(vol0 >= 20 && vol0 <= 2000)) return (msg.textContent = 'Inserisci il volume iniziale in ml (20–2000).');
   if (plan === 'durata' && !(ore >= 2 && ore <= 48)) return (msg.textContent = 'La durata deve essere tra 2 e 48 ore.');
   if (plan === 'fissa' && !(tset >= 4 && tset <= MP.tsetMax)) return (msg.textContent = `La temperatura deve essere tra 4 e ${MP.tsetMax} °C.`);
+  if ($('fCold').checked && !(+$('fColdT').value >= 4 && +$('fColdT').value <= 18 && +$('fColdP').value >= 60 && +$('fColdP').value <= 130)) return (msg.textContent = 'Raffreddamento automatico: temperatura 4–18 °C e soglia 60–130%.');
   const usePre = fc.preOn && fc.preT >= 18 && fc.preH > 0;
   const btn = $('btnAvvia'); btn.disabled = true; btn.textContent = 'Invio alla scheda…';
   const id = 'r' + new Date().toISOString().replace(/\D/g, '').slice(0, 12);
   const meta = { id, status: 'running', created: Date.now(), start: Date.now(), ratio: R, idr, starterG: starter || null, ...(starter > 0 ? (() => { const dm = doughMass(starter, R, idr); return { flourG: +dm.F.toFixed(1), waterG: +dm.W.toFixed(1), massTot: +dm.M.toFixed(1) }; })() : {}), flour: $('fFlour').value.trim(),
-    vol0, tInit: $('fTinit').value ? +$('fTinit').value : null, plan, oreTarget: plan === 'durata' ? ore : null, tset: plan === 'fissa' ? tset : null, notes: $('fNotes').value.trim() };
+    vol0, tInit: $('fTinit').value ? +$('fTinit').value : null, plan, oreTarget: plan === 'durata' ? ore : null, tset: plan === 'fissa' ? tset : null, notes: $('fNotes').value.trim(),
+    autoCold: $('fCold').checked ? { on: true, at: +$('fColdP').value || 100, t: +$('fColdT').value || 7, done: false } : { on: false } };
   if (usePre) meta.preheat = { t: fc.preT, h: fc.preH, until: Date.now() + fc.preH * 3600e3, plan, tfinal: plan === 'fissa' ? tset : Math.round(fc.T * 2) / 2, endAt: Date.now() + ore * 3600e3, done: false };
   try {
     await db.saveRun(id, meta);
@@ -747,6 +792,7 @@ function wire() {
   document.querySelectorAll('input[name=plan]').forEach((e) => e.addEventListener('change', renderNuovoForecast));
   $('btnPiu').addEventListener('click', () => { showTab('nuovo'); if (S.live?.run) toast('C\'è un ciclo in corso: terminalo prima di avviarne un altro'); });
   $('btnSetp').addEventListener('click', openSetp);
+  $('btnCold').addEventListener('click', openCold); $('formCold').addEventListener('submit', saveCold);
   ['spT', 'spH'].forEach((i) => $(i).addEventListener('input', updSetp));
   document.querySelectorAll('input[name=spm]').forEach((e) => e.addEventListener('change', updSetp));
   $('spOk').addEventListener('click', async (e) => {
