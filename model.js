@@ -146,10 +146,10 @@ export function doseAcc(rows, start, until = null) {
   return D;
 }
 // dose a cui il volume (media mobile mediana su +-20 min) raggiunge x1,1 ... x2,0 e resta li' per almeno 3 punti
-export function doseStats(rows, vol0, start) {
+export function doseStats(rows, vol0, start, offset = 0) {
   const pts = rows.filter((r) => finite(r.t) && r.t >= start).sort((a, b) => a.t - b.t);
   if (pts.length < 20 || !(vol0 > 0)) return null;
-  let T = null, last = null, D = 0; const seq = [];
+  let T = null, last = null, D = offset; const seq = [];
   for (const r of pts) {
     const tt = finite(r.ti) ? r.ti : finite(r.tg) ? r.tg : T;
     if (tt != null) { if (last != null && T != null) D += kT((T + tt) / 2) * Math.min(1, (r.t - last) / 3600e3); T = tt; last = r.t; }

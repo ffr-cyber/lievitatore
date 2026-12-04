@@ -1,6 +1,6 @@
 // app.js - interfaccia del lievitatore
 import { openDb } from './db.js?v=m8';
-import { MP, TLIM, SHAPE, doseAcc, doseStats, doughMass, rhoAdditive, densityK, volumeSuggerito, calibrate, predictHours, predictCurve, usableRuns, fitCurve, curveV, advise, health, coverage, nextTests, T_BANDS, REF_1_1 } from './model.js?v=m6';
+import { MP, TLIM, SHAPE, kT, doseAcc, doseStats, doughMass, rhoAdditive, densityK, volumeSuggerito, calibrate, predictHours, predictCurve, usableRuns, fitCurve, curveV, advise, health, coverage, nextTests, T_BANDS, REF_1_1 } from './model.js?v=m7';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -207,7 +207,7 @@ function getCal() {
 // avanzamento = dose termica accumulata (ore equivalenti a 28 C, dalle temperature misurate) / dose al pronto del modello calibrato sui cicli reali
 function progress(L) {
   const run = S.runs.find((r) => r.id === L?.run), d = getCal().dose;
-  if (run && d && S.growRunId === run.id && S.runSeries?.length > 2) return doseAcc(S.runSeries, run.start, Date.now()) / d.readyD;
+  if (run && d && S.growRunId === run.id && S.runSeries?.length > 2) return (doseAcc(S.runSeries, run.start, Date.now()) + (run.delayDose || 0)) / d.readyD;
   return num(L?.P) ? L.P : 0;
 }
 const lagging = (L) => num(L.V) && L.V < 1.1 && progress(L) > 0.65;
@@ -284,9 +284,13 @@ function renderNext(L) {
 }
 
 // ---- nuovo rinfresco: masse dell'impasto e volume iniziale consigliato
+const getR = () => ($('fR').value === 'custom' ? +$('fRc').value : +$('fR').value);
+const getIdr = () => ($('fIdr').value === 'custom' ? +$('fIdrc').value : +$('fIdr').value);
+function syncCustom() { $('fRc').hidden = $('fR').value !== 'custom'; $('fIdrc').hidden = $('fIdr').value !== 'custom'; }
 function renderMix() {
-  const R = +$('fR').value, idr = +$('fIdr').value, S = +$('fStarter').value, box = $('fMix');
-  if (!(S > 0)) { box.innerHTML = ''; return; }
+  syncCustom();
+  const R = getR(), idr = getIdr(), S = +$('fStarter').value, box = $('fMix');
+  if (!(S > 0) || !(R > 0) || !(idr > 0)) { box.innerHTML = ''; return; }
   const d = doughMass(S, R, idr), dk = densityK(S_runs()), rho = rhoAdditive(S, R, idr) * dk.k, vol = volumeSuggerito(S, R, idr, dk.k);
   const manual = $('fVol0').dataset.manual === '1';
   box.innerHTML = `<div class="grid g3">
@@ -300,18 +304,25 @@ function renderMix() {
 const S_runs = () => S.runs;
 
 // ---- nuovo rinfresco: previsione bidirezionale (tempo <-> temperatura)
+function delayInfo(cal) {                       // ritardo: ore gia' trascorse dal rinfresco prima di avviare il ciclo, con la dose termica che hanno gia' dato
+  const h = Math.max(0, +$('fDelay').value || 0), T = +$('fTinit').value || (num(S.live?.tin) ? S.live.tin : 22);
+  return { h, T, dose: h > 0 ? h * kT(T) : 0, p: h > 0 && cal.dose ? Math.min(0.9, h * kT(T) / cal.dose.readyD) : 0 };
+}
 function renderNuovoForecast() {
-  const R = +$('fR').value, idr = +$('fIdr').value, cal = getCal();
+  syncCustom();
+  const R = getR(), idr = getIdr(), cal = getCal();
+  if (!(R > 0) || !(idr > 0)) { $('fPrev').textContent = 'Inserisci rapporto e acqua.'; return { T: NaN, ore: NaN, preOn: false }; }
   const plan = document.querySelector('input[name=plan]:checked').value;
   $('fOre').disabled = plan !== 'durata'; $('fTset').disabled = plan !== 'fissa';
   const preOn = !$('preBox').hidden && $('fPre').checked, preT = +$('fPreT').value, preH = +$('fPreH').value;
-  const p0 = preOn && preT > 0 ? Math.min(0.9, preH / predictCurve(cal, R, idr, preT).readyH) : 0;
+  const dl = delayInfo(cal);
+  const p0 = Math.min(0.95, dl.p + (preOn && preT > 0 ? preH / predictCurve(cal, R, idr, preT).readyH : 0));
   const pr = (T) => predictCurve(cal, R, idr, T).readyH;
   let T, ore, txt = '';
   const fake = { ratio: R, idr };
   if (plan === 'durata') {
     ore = +$('fOre').value;
-    T = preOn ? tempForRemaining(fake, p0, ore - preH) : advise(cal, ore, idr, [R])[0].Treq;
+    T = tempForRemaining(fake, preOn ? p0 : dl.p, preOn ? ore - preH : ore);
     $('fTcalc').value = Number.isFinite(T) ? T.toFixed(1) : '';
     $('fOcalc').value = ore ? ore.toFixed(1) : '';
   } else {
@@ -323,7 +334,7 @@ function renderNuovoForecast() {
   const cold = Number.isFinite(T) && T < 18;
   $('preBox').hidden = !cold;
   if (Number.isFinite(T) && Number.isFinite(ore)) {
-    txt = `Previsione: fine fase esponenziale (da rinfrescare) ${fmtDur(ore)} dopo l'avvio, cioè alle ${hhmm(Date.now() + ore * 3600e3)}, a ${fmt(T, 1)} °C` + (preOn && cold ? ` (dopo ${fmtDur(preH)} a ${fmt(preT, 0)} °C)` : '') + `. Incertezza ±${fmt(cal.spread * 100, 0)}%.`;
+    txt = `Previsione: fine fase esponenziale (da rinfrescare) ${fmtDur(ore)} dopo l'avvio${dl.h > 0 ? ` (il lievito ha già ${fmtDur(dl.h)} di vita)` : ''}, cioè alle ${hhmm(Date.now() + ore * 3600e3)}, a ${fmt(T, 1)} °C` + (preOn && cold ? ` (dopo ${fmtDur(preH)} a ${fmt(preT, 0)} °C)` : '') + `. Incertezza ±${fmt(cal.spread * 100, 0)}%.`;
     if (T < 20) txt += ' Sotto 20 °C la previsione è meno affidabile: nei cicli freddi il ritardo è stato più lungo del previsto (fino a +30–80%).';
     if (T < TLIM.min) txt += ` Attenzione: sotto ${TLIM.min} °C la cella non arriva.`;
     if (T > TLIM.max) txt += ` Attenzione: oltre ${TLIM.max} °C la cella non arriva: serve più tempo.`;
@@ -412,7 +423,7 @@ async function backfillDose() {
   try {
     for (const r of S.runs.filter((x) => x.status === 'done' && !x.dose && x.vol0 > 0 && x.end - x.start > 4 * 3600e3)) {
       const rows = await db.series(r.id, 6000);
-      const d = doseStats(rows, r.vol0, r.start);
+      const d = doseStats(rows, r.vol0, r.start, r.delayDose || 0);
       await db.updateRun(r.id, { dose: d || { none: true } });
     }
   } catch (e) { /* riprova al prossimo caricamento */ } finally { doseBusy = false; }
@@ -584,7 +595,7 @@ function renderLive() {
       : 'Temperatura esterna non disponibile: la regola ambiente non è applicata.');
   $('btnFine').hidden = !L.run; $('btnSetp').hidden = !L.run;
   const run = S.runs.find((r) => r.id === L.run);
-  $('endInfo').textContent = run ? `Avviato ${fmtDT(run.start)} · rapporto 1:${run.ratio} · acqua ${run.idr}%${run.preheat && !run.preheat.done ? ` · preriscaldo a ${run.preheat.t} °C fino alle ${fmtClock(run.preheat.until)}` : ''}` : 'Nessun ciclo attivo.';
+  $('endInfo').textContent = run ? `Avviato ${fmtDT(run.start)} · rapporto 1:${run.ratio} · acqua ${run.idr}%${run.delayH ? ` · avviato con ${fmtDur(run.delayH)} di ritardo` : ''}${run.preheat && !run.preheat.done ? ` · preriscaldo a ${run.preheat.t} °C fino alle ${fmtClock(run.preheat.until)}` : ''}` : 'Nessun ciclo attivo.';
   preheatTick(L, run); planTick(L, run); coldTick(L, run); renderCold(L, run);
   $('taraVal').textContent = num(L.dTara) ? `${fmt(L.dTara, 0)} mm` : 'non eseguita';
   if (document.activeElement !== $('sArea') && num(L.area) && !$('sArea').value) $('sArea').value = L.area;
@@ -604,9 +615,11 @@ function camTick() {
 async function startRun(ev) {
   ev.preventDefault();
   const msg = $('nuovoMsg'); msg.textContent = '';
-  const R = +$('fR').value, idr = +$('fIdr').value, vol0 = +$('fVol0').value, starter = +$('fStarter').value;
+  const R = getR(), idr = getIdr(), vol0 = +$('fVol0').value, starter = +$('fStarter').value;
   const plan = document.querySelector('input[name=plan]:checked').value, ore = +$('fOre').value;
   const fc = renderNuovoForecast(); let tset = +$('fTset').value;
+  if (!(R >= 0.5 && R <= 6) || !(idr >= 30 && idr <= 90)) return (msg.textContent = 'Rapporto (0,5–6) o acqua (30–90%) non validi.');
+  if (!(+$('fDelay').value >= 0 && +$('fDelay').value <= 24)) return (msg.textContent = 'Il ritardo deve essere tra 0 e 24 ore.');
   if (S.live?.run) return (msg.textContent = 'C\'è già un ciclo in corso: terminalo prima.');
   if (!num(S.live?.dTara)) return (msg.textContent = 'Esegui prima la tara a contenitore vuoto.');
   if (!(vol0 >= 20 && vol0 <= 2000)) return (msg.textContent = 'Inserisci il volume iniziale in ml (20–2000).');
@@ -617,7 +630,7 @@ async function startRun(ev) {
   const btn = $('btnAvvia'); btn.disabled = true; btn.textContent = 'Invio alla scheda…';
   const id = 'r' + new Date().toISOString().replace(/\D/g, '').slice(0, 12);
   const meta = { id, status: 'running', created: Date.now(), start: Date.now(), ratio: R, idr, starterG: starter || null, ...(starter > 0 ? (() => { const dm = doughMass(starter, R, idr); return { flourG: +dm.F.toFixed(1), waterG: +dm.W.toFixed(1), massTot: +dm.M.toFixed(1) }; })() : {}), flour: $('fFlour').value.trim(),
-    vol0, tInit: $('fTinit').value ? +$('fTinit').value : null, plan, oreTarget: plan === 'durata' ? ore : null, tset: plan === 'fissa' ? tset : null, notes: $('fNotes').value.trim(),
+    vol0, tInit: $('fTinit').value ? +$('fTinit').value : null, plan, oreTarget: plan === 'durata' ? ore : null, tset: plan === 'fissa' ? tset : null, notes: $('fNotes').value.trim(), delayH: delayInfo(getCal()).h || null, delayT: delayInfo(getCal()).h > 0 ? +delayInfo(getCal()).T.toFixed(1) : null, delayDose: +delayInfo(getCal()).dose.toFixed(2) || null,
     autoCold: $('fCold').checked ? { on: true, at: +$('fColdP').value || 100, t: +$('fColdT').value || 7, done: false } : { on: false } };
   if (usePre) meta.preheat = { t: fc.preT, h: fc.preH, until: Date.now() + fc.preH * 3600e3, plan, tfinal: plan === 'fissa' ? tset : Math.round(fc.T * 2) / 2, endAt: Date.now() + ore * 3600e3, done: false };
   try {
@@ -646,7 +659,7 @@ async function finishRun() {
     await db.updateRun(run.id, { status: out === 'annullata' ? 'cancelled' : 'done', end: Date.now(), volFinal: vf, outcome: out,
       rating: $('eRate').value ? +$('eRate').value : null, endNotes: $('eNotes').value.trim(),
       fit: fit && fit.rmse < 0.12 ? { A: +fit.A.toFixed(3), k: +fit.k.toFixed(3), tm: +fit.tm.toFixed(3), readyH: +fit.readyH.toFixed(3), rmse: +fit.rmse.toFixed(4), peakH: +fit.peakH.toFixed(2), peakV: +fit.peakV.toFixed(3) } : null,
-      dose: doseStats(rows, run.vol0, run.start),
+      dose: doseStats(rows, run.vol0, run.start, run.delayDose || 0),
       readyH: fr ? (fr.t - run.start) / 3600e3 : null, peakV: Math.max(...rows.map((x) => x.vf || 0), 0) || null,
       tMean: ti.length ? ti.reduce((a, b) => a + b, 0) / ti.length : null, areaUsed: L.area });
     if ($('eCal').checked && num(dh) && dh > 8) {
@@ -785,8 +798,8 @@ function wire() {
     cmd('tara', {}, 'Tara eseguita');
   });
   $('formNuovo').addEventListener('submit', startRun);
-  ['fR', 'fIdr', 'fOre', 'fTset', 'fPre', 'fPreT', 'fPreH'].forEach((i) => $(i).addEventListener('input', renderNuovoForecast));
-  ['fR', 'fIdr', 'fStarter'].forEach((i) => $(i).addEventListener('input', renderMix));
+  ['fR', 'fRc', 'fIdr', 'fIdrc', 'fDelay', 'fTinit', 'fOre', 'fTset', 'fPre', 'fPreT', 'fPreH'].forEach((i) => $(i).addEventListener('input', renderNuovoForecast));
+  ['fR', 'fRc', 'fIdr', 'fIdrc', 'fStarter'].forEach((i) => $(i).addEventListener('input', renderMix));
   $('fVol0').addEventListener('input', () => { $('fVol0').dataset.manual = $('fVol0').value ? '1' : ''; renderMix(); });
   renderMix();
   document.querySelectorAll('input[name=plan]').forEach((e) => e.addEventListener('change', renderNuovoForecast));
@@ -800,7 +813,15 @@ function wire() {
     if (S.live?.oreTarget > 0 && !await confirmDlg('Sostituire il piano automatico?', `<p>Il setpoint diventa fisso a <b>${fmt(T, 1)} °C</b>: la scheda non ricalcola più la temperatura per l'orario obiettivo. La previsione resta aggiornata dalla pagina.</p>`)) return;
     $('dlgSet').close(); cmd('setpoint', { tset: T }, `Setpoint ${fmt(T, 1)} °C`);
   });
-  $('btnFine').addEventListener('click', () => { $('eMsg').textContent = ''; $('dlgFine').showModal(); });
+  $('btnFine').addEventListener('click', () => {
+    $('eMsg').textContent = '';
+    const L = S.live, t1 = Date.now() - 30 * 60e3;
+    const v = (S.runSeries || []).filter((x) => x.t >= t1 && num(x.vol) && x.vol > 0).map((x) => x.vol).sort((a, b) => a - b);
+    const est = v.length >= 3 ? v[v.length >> 1] : (num(L?.vol) ? L.vol : null);
+    if (est) { $('eVol').value = Math.round(est); $('eVolHint').textContent = `Proposto dalla misura del laser (${v.length >= 3 ? 'mediana degli ultimi 30 minuti' : 'ultima lettura'}): ${fmt(est, 0)} ml. Correggilo se hai misurato diversamente.`; }
+    else { $('eVolHint').textContent = 'Laser senza misura: inserisci il volume a mano.'; }
+    $('dlgFine').showModal();
+  });
   $('eOk').addEventListener('click', (e) => { e.preventDefault(); finishRun(); });
   $('runList').addEventListener('click', async (e) => {
     const t = e.target.closest('button'); if (!t) return;
