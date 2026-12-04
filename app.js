@@ -1,6 +1,6 @@
 // app.js - interfaccia del lievitatore
 import { openDb } from './db.js?v=m8';
-import { MP, TLIM, SHAPE, calibrate, predictHours, predictCurve, usableRuns, fitCurve, curveV, advise, health, coverage, nextTests, T_BANDS, REF_1_1 } from './model.js?v=m4';
+import { MP, TLIM, SHAPE, doseAcc, doseStats, calibrate, predictHours, predictCurve, usableRuns, fitCurve, curveV, advise, health, coverage, nextTests, T_BANDS, REF_1_1 } from './model.js?v=m5';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -199,13 +199,19 @@ function alerts(L) {
 
 // ---- previsioni
 function getCal() {
-  const key = S.runs.length + ':' + S.runs.map((r) => (r.fit ? 1 : 0) + (r.status || '')).join('');
+  const key = S.runs.length + ':' + S.runs.map((r) => (r.fit ? 1 : 0) + (r.dose ? 1 : 0) + (r.status || '')).join('');
   if (S.calKey !== key) { S.cal = calibrate(S.runs); S.calKey = key; }
   return S.cal;
 }
 // avanzamento "credibile": se dopo molto tempo il volume non e' ancora salito, il lievito e' ancora in latenza
-const lagging = (L) => num(L.V) && L.V < 1.15 && num(L.P) && L.P > 0.3;
-const effP = (L) => (lagging(L) ? 0.3 : (num(L.P) ? L.P : 0));
+// avanzamento = dose termica accumulata (ore equivalenti a 28 C, dalle temperature misurate) / dose al pronto del modello calibrato sui cicli reali
+function progress(L) {
+  const run = S.runs.find((r) => r.id === L?.run), d = getCal().dose;
+  if (run && d && S.growRunId === run.id && S.runSeries?.length > 2) return doseAcc(S.runSeries, run.start, Date.now()) / d.readyD;
+  return num(L?.P) ? L.P : 0;
+}
+const lagging = (L) => num(L.V) && L.V < 1.1 && progress(L) > 0.65;
+const effP = (L) => (lagging(L) ? 0.6 : progress(L));
 function remainH(run, T, P) { const pc = predictCurve(getCal(), run.ratio, run.idr, T); return Number.isFinite(pc.readyH) ? Math.max(0, 1 - P) * pc.readyH : NaN; }
 function tempForRemaining(run, P, hours) {          // temperatura che porta al pronto in 'hours' ore partendo dall'avanzamento P
   if (!(hours > 0)) return NaN;
@@ -225,7 +231,7 @@ const T_FINE_EXP = 2, T_PICCO = Math.log(97 / 3);
 function refreshWindow(L, run) {
   const pts = (S.runSeries || []).filter((x) => num(x.vf)).map((x) => ({ h: (x.t - run.start) / 3600e3, v: x.vf }));
   const fit = pts.length > 60 ? fitCurve(pts) : null;
-  if (fit && fit.rmse < 0.12 && fit.peakV > 1.3 && fit.A < 6 && fit.k > 0)
+  if (fit && fit.rmse < 0.12 && fit.peakV > 1.3 && fit.A < 3 && fit.k > 0 && pts[pts.length - 1].h - pts[0].h > fit.tm * 1.05)
     return { a: run.start + (fit.tm + T_FINE_EXP / fit.k) * 3600e3, b: run.start + (fit.tm + T_PICCO / fit.k) * 3600e3, src: 'dalla curva misurata' };
   const T = num(L.tset) ? L.tset : (num(L.tin) ? L.tin : 22);
   const pc = predictCurve(getCal(), run.ratio, run.idr, T);
@@ -322,6 +328,35 @@ async function preheatTick(L, run) {
     const r = await db.sendCmd('setpoint', { tset: T });
     if (r.ok) { await db.updateRun(run.id, { 'preheat/done': true, 'preheat/switchedAt': Date.now(), 'preheat/tset': T }); toast(`Fine preriscaldo: setpoint ${fmt(T, 1)} °C`); }
   } finally { pre.busy = false; }
+}
+
+// ---- piano a durata: la pagina riadatta il setpoint ogni 10 minuti per arrivare al pronto all'ora scelta
+const plan = { busy: false, last: 0 };
+async function planTick(L, run) {
+  if (!run || run.plan !== 'durata' || !(run.oreTarget > 0) || plan.busy || L.run !== run.id) return;
+  if (run.preheat && !run.preheat.done) return;
+  if (Date.now() - plan.last < 600e3 || !num(L.tset) || L.fase === 'DECELERAZIONE' || L.fase === 'PRONTO') return;
+  const rem = (run.start + run.oreTarget * 3600e3 - Date.now()) / 3600e3;
+  if (rem < 0.4) return;
+  const T = tempForRemaining(run, effP(L), rem);
+  if (!Number.isFinite(T)) return;
+  const Tn = Math.min(29, Math.max(TLIM.min, Math.round(T * 2) / 2));
+  plan.last = Date.now();
+  if (Math.abs(Tn - L.tset) < 0.5) return;
+  plan.busy = true;
+  try { const r = await db.sendCmd('setpoint', { tset: Tn }); if (r.ok) toast(`Piano: setpoint ${fmt(Tn, 1)} °C per arrivare all'ora scelta`); } finally { plan.busy = false; }
+}
+// una tantum: calcola la dose dei cicli conclusi che ne sono privi (serve alla calibrazione)
+let doseBusy = false;
+async function backfillDose() {
+  if (doseBusy) return; doseBusy = true;
+  try {
+    for (const r of S.runs.filter((x) => x.status === 'done' && !x.dose && x.vol0 > 0 && x.end - x.start > 4 * 3600e3)) {
+      const rows = await db.series(r.id, 6000);
+      const d = doseStats(rows, r.vol0, r.start);
+      await db.updateRun(r.id, { dose: d || { none: true } });
+    }
+  } catch (e) { /* riprova al prossimo caricamento */ } finally { doseBusy = false; }
 }
 
 // ---- modifica setpoint dalla prima pagina
@@ -437,7 +472,7 @@ async function initNtfyUi() {
 }
 
 function renderHero(L) {
-  const run = S.runs.find((r) => r.id === L.run), P = num(L.P) ? L.P : 0;
+  const run = S.runs.find((r) => r.id === L.run), P = L.run ? progress(L) : 0;
   const tgt = !run ? null : L.oreTarget > 0 ? L.oreTarget : (S.etaMs ? (S.etaMs - run.start) / 3600e3 : null);
   const over = tgt && L.ore > tgt ? L.ore - tgt : 0;
   $('tempoCiclo').innerHTML = L.run ? `${fmtDur(L.ore)}${tgt ? ' su ' + fmtDur(tgt) : ''}${over > 0.05 ? ` <span class="txt-bad">+${fmtDur(over)}</span>` : ''}` : '—';
@@ -476,8 +511,9 @@ function renderLive() {
   renderEta(L);
   renderHero(L);
   renderNext(L);
-  $('mP').textContent = num(L.P) ? `${fmt(L.P * 100, 0)} %` : '—';
-  $('mForza').textContent = num(L.forza) ? (L.forza > 1.05 ? `${fmt((L.forza - 1) * 100, 0)}% più veloce del modello` : L.forza < 0.95 ? `${fmt((1 - L.forza) * 100, 0)}% più lento del modello` : 'come da modello') : '';
+  $('mP').textContent = L.run ? `${fmt(progress(L) * 100, 0)} %` : '—';
+  { const d = getCal().dose, r1 = S.runs.find((r) => r.id === L.run);
+    $('mForza').textContent = L.run && d ? `${fmt(progress(L) * d.readyD, 1)} di ${fmt(d.readyD, 1)} ore equivalenti a 28 °C` : ''; void r1; }
   $('modeOsserva').classList.toggle('on', L.mode !== 'controllo'); $('modeControllo').classList.toggle('on', L.mode === 'controllo');
   $('pillHeat').className = 'pill heat' + (L.heat ? ' on' : ''); $('pillCool').className = 'pill cool' + (L.cool ? ' on' : '');
   $('pillOk').className = 'pill okp' + (L.inRange && !L.fault ? ' on' : '');
@@ -490,7 +526,7 @@ function renderLive() {
   $('btnFine').hidden = !L.run; $('btnSetp').hidden = !L.run;
   const run = S.runs.find((r) => r.id === L.run);
   $('endInfo').textContent = run ? `Avviato ${fmtDT(run.start)} · rapporto 1:${run.ratio} · acqua ${run.idr}%${run.preheat && !run.preheat.done ? ` · preriscaldo a ${run.preheat.t} °C fino alle ${fmtClock(run.preheat.until)}` : ''}` : 'Nessun ciclo attivo.';
-  preheatTick(L, run);
+  preheatTick(L, run); planTick(L, run);
   $('taraVal').textContent = num(L.dTara) ? `${fmt(L.dTara, 0)} mm` : 'non eseguita';
   if (document.activeElement !== $('sArea') && num(L.area) && !$('sArea').value) $('sArea').value = L.area;
   $('devInfo').textContent = `Firmware ${L.fw || '—'} · IP ${L.ip || '—'} · segnale ${L.rssi ?? '—'} dBm · modo ${L.mode}`;
@@ -526,7 +562,7 @@ async function startRun(ev) {
   try {
     await db.saveRun(id, meta);
     const r = usePre ? await db.sendCmd('start', { runId: id, R, idr, vol0, plan: 'fissa', ore: 0, tset: fc.preT })
-      : await db.sendCmd('start', { runId: id, R, idr, vol0, plan, ore: plan === 'durata' ? ore : 0, tset });
+      : await db.sendCmd('start', { runId: id, R, idr, vol0, plan: 'fissa', ore: 0, tset: plan === 'durata' ? Math.min(29, Math.max(4, Math.round(fc.T * 2) / 2)) : tset });   // dal 04/12 il piano a durata lo segue la pagina (modello a dose termica)
     if (!r.ok) { await db.deleteRun(id); msg.textContent = `La scheda ha rifiutato l'avvio: ${r.msg}`; }
     else { toast('Lievitazione avviata'); showTab('ora'); }
   } catch (e) { msg.textContent = 'Errore di comunicazione con il database.'; }
@@ -549,6 +585,7 @@ async function finishRun() {
     await db.updateRun(run.id, { status: out === 'annullata' ? 'cancelled' : 'done', end: Date.now(), volFinal: vf, outcome: out,
       rating: $('eRate').value ? +$('eRate').value : null, endNotes: $('eNotes').value.trim(),
       fit: fit && fit.rmse < 0.12 ? { A: +fit.A.toFixed(3), k: +fit.k.toFixed(3), tm: +fit.tm.toFixed(3), readyH: +fit.readyH.toFixed(3), rmse: +fit.rmse.toFixed(4), peakH: +fit.peakH.toFixed(2), peakV: +fit.peakV.toFixed(3) } : null,
+      dose: doseStats(rows, run.vol0, run.start),
       readyH: fr ? (fr.t - run.start) / 3600e3 : null, peakV: Math.max(...rows.map((x) => x.vf || 0), 0) || null,
       tMean: ti.length ? ti.reduce((a, b) => a + b, 0) / ti.length : null, areaUsed: L.area });
     if ($('eCal').checked && num(dh) && dh > 8) {
@@ -767,7 +804,7 @@ async function main() {
     started = true;
     const denied = (e) => { $('alerts').innerHTML = `<div class="alert bad"><b>Accesso ai dati negato</b>${esc(e?.message || '')}</div>`; };
     db.onLive((l) => { S.live = l; renderLive(); }, denied);
-    db.onRuns((r) => { S.runs = r; renderLive(); renderRuns(); }, denied);
+    db.onRuns((r) => { S.runs = r; renderLive(); renderRuns(); setTimeout(backfillDose, 2000); }, denied);
     db.onLog(300, renderLog); initNtfyUi();
     db.watchSeries('_idle', 3000, (rows) => { const st = Math.ceil(rows.length / 1200); S.idleSeries = st > 1 ? rows.filter((_, i) => i % st === 0 || i === rows.length - 1) : rows; updateTempChart(); });
     setInterval(renderLive, 10000); setInterval(camTick, 3000);

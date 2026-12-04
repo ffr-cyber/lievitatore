@@ -31,7 +31,7 @@ export function usableRuns(runs) {
 }
 
 // Fattore di calibrazione c: ore_misurate = c * t28(R, idr) / kT(Tmedia). c = 1 e' il modello a priori.
-export function calibrate(runs) {
+function calibrateOld(runs) {
   const u = usableRuns(runs);
   const cs = u.map((r) => readyOf(r) * kT(r.tMean) / t28di(r.ratio, r.idr));
   if (cs.length === 0) return { c: 1, spread: 0.25, n: 0, perRatio: {}, kRel: SHAPE.kRel, A: {} };
@@ -123,26 +123,88 @@ export function fitCurve(pts, frac = SHAPE.frac) {
   return { A, k, tm, readyH: readyAt(p, frac), rmse, peakH: peakH - cut[0].h, peakV: peakV / v0, n: dat.length, frac };
 }
 
-// Ore previste al pronto (frac della crescita) con tutte le correzioni
-export function predictCurve(cal, R, idr, T, frac = SHAPE.frac) {
-  const kRel = cal.kRel || SHAPE.kRel, r90 = predictHours(cal, R, idr, T);
-  const k = kRel / r90, tm = r90 - logit(0.9) / k;
-  const A = cal.A?.[String(R)] ?? Aprior(R);
-  const p = { A, k, tm };
-  return { ...p, readyH: readyAt(p, frac), ready90: r90 };
+// ---------------------------------------------------------------- modello a dose termica
+// dose = integrale di kT(T) dt = "ore equivalenti a 28 C". Dai cicli reali (28/11-02/12) il volume raggiunge x1,1 / x1,3 / x1,5 / x1,8
+// dopo circa 5,7 / 7,4 / 8,3 / 9,2 ore equivalenti, quasi indipendentemente da rapporto e temperatura: la latenza fa parte della dose.
+// Un'ora a 16 C vale ~0,3 ore equivalenti, a 24 C ~0,76, a 28 C 1.
+export const DOSE_PRIOR = { d11: 5.7, d13: 7.4, d15: 8.3, d18: 9.2, A: 0.95 };
+export const FINE_EXP = 2, PICCO = Math.log(97 / 3);       // fine fase esponenziale (tangente nel flesso) e picco pratico (97%), in unita' 1/k dopo il flesso
+export const REF_D18 = 2.8;                                // dose per x1,8 in un lievito in forma (1:1 a 28 C raddoppia in ~3 h, senza latenza)
+const finite = Number.isFinite;
+
+// dose accumulata (ore equivalenti a 28 C) lungo una serie [{t (ms), ti, tg}]; fino a 'until' (ms) con l'ultima temperatura nota
+export function doseAcc(rows, start, until = null) {
+  let D = 0, T = null, last = null;
+  for (const r of rows) {
+    if (!finite(r.t) || r.t < start) continue;
+    const tt = finite(r.ti) ? r.ti : finite(r.tg) ? r.tg : T;
+    if (tt == null) continue;
+    if (last != null && T != null) D += kT((T + tt) / 2) * Math.min(1, (r.t - last) / 3600e3);
+    T = tt; last = r.t;
+  }
+  if (until != null && last != null && T != null && until > last) D += kT(T) * Math.min(3, (until - last) / 3600e3);
+  return D;
+}
+// dose a cui il volume (media mobile mediana su +-20 min) raggiunge x1,1 ... x2,0 e resta li' per almeno 3 punti
+export function doseStats(rows, vol0, start) {
+  const pts = rows.filter((r) => finite(r.t) && r.t >= start).sort((a, b) => a.t - b.t);
+  if (pts.length < 20 || !(vol0 > 0)) return null;
+  let T = null, last = null, D = 0; const seq = [];
+  for (const r of pts) {
+    const tt = finite(r.ti) ? r.ti : finite(r.tg) ? r.tg : T;
+    if (tt != null) { if (last != null && T != null) D += kT((T + tt) / 2) * Math.min(1, (r.t - last) / 3600e3); T = tt; last = r.t; }
+    if (finite(r.vol) && r.vol > 0) { const v = r.vol / vol0; if (v > 0.6 && v < 3.3) seq.push({ t: r.t, v, D }); }
+  }
+  if (seq.length < 20) return null;
+  const W = 20 * 60e3, sm = seq.map((p, i) => {
+    const w = []; for (let j = i; j >= 0 && seq[j].t >= p.t - W; j--) w.push(seq[j].v);
+    for (let j = i + 1; j < seq.length && seq[j].t <= p.t + W; j++) w.push(seq[j].v);
+    return { t: p.t, v: median(w), D: p.D };
+  });
+  const out = { total: +D.toFixed(2), peakV: +Math.max(...sm.map((p) => p.v)).toFixed(3) };
+  for (const [key, th] of [['d11', 1.1], ['d13', 1.3], ['d15', 1.5], ['d18', 1.8], ['d20', 2.0]]) {
+    const i = sm.findIndex((p, j) => p.v >= th && sm.slice(j + 1, j + 4).every((q) => q.v >= th - 0.04));
+    if (i >= 0) out[key] = +sm[i].D.toFixed(2);
+  }
+  return out;
+}
+// calibrazione dai cicli conclusi con 'dose' (ultimi 5), con il valore a priori finche' ce ne sono meno di 3
+export function calibrateDose(runs) {
+  const u = runs.filter((r) => r.status === 'done' && r.dose && finite(r.dose.d15) && !['problema_tecnico', 'annullata'].includes(r.outcome))
+    .sort((a, b) => a.start - b.start).slice(-5);
+  const pick = (key) => {
+    const v = u.map((r) => r.dose[key]).filter(finite), n = v.length, pr = DOSE_PRIOR[key];
+    if (!n) return pr; const w = Math.max(0, 3 - n); return (median(v) * n + pr * w) / (n + w);
+  };
+  const D = { d11: pick('d11'), d13: pick('d13'), d15: pick('d15'), d18: pick('d18') };
+  const pk = u.map((r) => r.dose.peakV - 1).filter((x) => finite(x) && x > 0);
+  const A = Math.min(1.8, Math.max(0.95, pk.length ? median(pk) : DOSE_PRIOR.A));
+  const f = (v) => (v - 1) / A, lg = (x) => Math.log(x / (1 - x));
+  let k = D.d18 - D.d13 > 0.3 ? (lg(f(1.8)) - lg(f(1.3))) / (D.d18 - D.d13) : 1.3;
+  k = Math.min(3, Math.max(0.6, k));
+  const Dm = D.d13 - lg(f(1.3)) / k;
+  const d18s = u.map((r) => r.dose.d18).filter(finite);
+  const spread = d18s.length > 1 ? Math.min(0.3, Math.max(0.1, median(d18s.map((x) => Math.abs(x - median(d18s)) / median(d18s))) * 1.4826 + 0.04)) : 0.15;
+  return { D, A, k, Dm, readyD: Dm + FINE_EXP / k, peakD: Dm + PICCO / k, n: u.length, spread };
+}
+export function calibrate(runs) { const o = calibrateOld(runs); o.dose = calibrateDose(runs); o.spread = o.dose.spread; return o; }
+
+// Ore previste al pronto (fine esponenziale) a temperatura T costante: tempo = dose / kT(T)
+export function predictCurve(cal, R, idr, T) {
+  const d = cal.dose || calibrateDose([]), kt = kT(T);
+  if (!(kt > 0)) return { A: d.A, k: NaN, tm: NaN, readyH: Infinity, ready90: Infinity, peakH: Infinity };
+  return { A: d.A, k: d.k * kt, tm: d.Dm / kt, readyH: d.readyD / kt, ready90: (d.Dm + logit(0.9) / d.k) / kt, peakH: d.peakD / kt };
 }
 
-// Temperatura necessaria per essere pronti (frac) tra 'ore' ore, per ciascun rapporto
-export function advise(cal, ore, idr, ratios = [1, 1.5, 2, 3], frac = SHAPE.frac) {
-  const kRel = cal.kRel || SHAPE.kRel, rho = 1 + (logit(frac) - logit(0.9)) / kRel;   // pronto(frac) = rho * pronto(90%)
+// Temperatura necessaria per essere pronti tra 'ore' ore (per ciascun rapporto; il rapporto non cambia la dose nei cicli osservati)
+export function advise(cal, ore, idr, ratios = [1, 1.5, 2, 3]) {
+  const d = cal.dose || calibrateDose([]);
   return ratios.map((R) => {
-    const c = cal.perRatio[String(R)]?.c ?? cal.c;
-    const Treq = TdiK(c * t28di(R, idr) * rho / ore);
+    const Treq = TdiK(d.readyD / ore);
     const feasible = Treq >= TLIM.min && Treq <= TLIM.max;
     const T = Math.min(TLIM.max, Math.max(TLIM.min, Treq));
-    const cur = predictCurve(cal, R, idr, T, frac);
-    const n = cal.perRatio[String(R)]?.n ?? 0;
-    return { R, Treq, T, feasible, hours: cur.readyH, lo: cur.readyH * (1 - cal.spread), hi: cur.readyH * (1 + cal.spread), n, cur,
+    const cur = predictCurve(cal, R, idr, T);
+    return { R, Treq, T, feasible, hours: cur.readyH, lo: cur.readyH * (1 - d.spread), hi: cur.readyH * (1 + d.spread), n: d.n, cur,
              early: !feasible && Treq < TLIM.min, late: !feasible && Treq > TLIM.max };
   });
 }
@@ -151,13 +213,8 @@ export function advise(cal, ore, idr, ratios = [1, 1.5, 2, 3], frac = SHAPE.frac
 export const T_BANDS = [[12, 18], [18, 23], [23, 26], [26, 29.5]];
 export const REF_1_1 = 3.25;                                // ore al pronto di un 1:1 a 27 C in un lievito in forma (valore di riferimento)
 export function health(cal) {
-  if (!cal.n) return null;
-  const cRef = REF_1_1 * kT(27) / t28di(1, 45);
-  const c1 = cal.perRatio['1']?.c ?? cal.c;
-  const speed = cRef / c1;                                  // 1 = come il riferimento, <1 = piu' lento
-  const a1 = cal.A?.['1'];
-  const amp = a1 ? a1 / Aprior(1) : null;
-  return { speed, amp, hasRatio1: !!cal.perRatio['1'] };
+  const d = cal.dose; if (!d) return null;
+  return { speed: REF_D18 / d.D.d18, amp: null, hasRatio1: false, dose18: d.D.d18 };   // 1 = come un lievito in forma, <1 = piu' lento
 }
 export function coverage(runs) {
   const u = usableRuns(runs), ratios = [1, 1.5, 2, 3];
