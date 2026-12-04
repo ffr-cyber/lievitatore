@@ -80,7 +80,7 @@ function makeCharts() {
   chGrow = new Chart($('chGrow'), { type: 'line', plugins: [phaseBands], options: g, data: { datasets: [
     { label: 'Volume (media)', data: [], yAxisID: 'y', borderWidth: 2.5 }, { label: 'dV/dt', data: [], yAxisID: 'y2', borderWidth: 1.5 },
     { label: 'misure', data: [], yAxisID: 'y', showLine: false, pointRadius: 1.5 },
-    { label: 'rinfresco (ritardo non misurato)', data: [], yAxisID: 'y', showLine: false, pointRadius: 5, pointStyle: 'rectRot', backgroundColor: 'transparent', borderWidth: 2 }] } });
+    { label: 'rinfresco (ritardo non misurato)', data: [], yAxisID: 'y', showLine: true, borderDash: [5, 4], pointRadius: 0, borderWidth: 1.8, backgroundColor: 'transparent' }] } });
 
   const c1 = baseOpts('ore dall\'avvio'); c1.scales.y = { title: { display: true, text: 'V / V₀' } };
   chCmp = new Chart($('chCmp'), { type: 'line', options: c1, data: { datasets: [] } });
@@ -148,8 +148,8 @@ function updateGrowChart() {
     while (b < sm.length - 1 && sm[b + 1].t <= sm[i].t + K) b++;
     if (sm[b].t - sm[a].t > 10 * 60e3) d.push({ x: sm[i].t, y: ((sm[b].v - sm[a].v) / v0) / ((sm[b].t - sm[a].t) / 3600e3) });
   }
-  // ritardo: il tratto prima dell'avvio non e' misurato, quindi niente linea: solo il punto del rinfresco
-  chGrow.data.datasets[3].data = run?.delayH > 0 ? [{ x: run.start - run.delayH * 3600e3, y: v0 }] : [];
+  // ritardo: tratto non misurato, disegnato tratteggiato dal rinfresco alla prima misura
+  chGrow.data.datasets[3].data = run?.delayH > 0 ? [{ x: run.start - run.delayH * 3600e3, y: v0 }, ...(sm.length ? [{ x: sm[0].t, y: sm[0].v }] : [])] : [];
   Object.assign(chGrow.data.datasets[3], { borderColor: css('--accent') });
   chGrow.data.datasets[1].data = d; S.sGrow = d.length ? d[d.length - 1].y : null;
   chGrow.$phases = rows.map((r) => ({ t: r.t, f: r.f }));
