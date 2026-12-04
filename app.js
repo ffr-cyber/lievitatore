@@ -79,7 +79,8 @@ function makeCharts() {
   g.plugins.tooltip = { callbacks: { title: (it) => fmtDT(it[0].parsed.x) } };
   chGrow = new Chart($('chGrow'), { type: 'line', plugins: [phaseBands], options: g, data: { datasets: [
     { label: 'Volume (media)', data: [], yAxisID: 'y', borderWidth: 2.5 }, { label: 'dV/dt', data: [], yAxisID: 'y2', borderWidth: 1.5 },
-    { label: 'misure', data: [], yAxisID: 'y', showLine: false, pointRadius: 1.5 }] } });
+    { label: 'misure', data: [], yAxisID: 'y', showLine: false, pointRadius: 1.5 },
+    { label: 'rinfresco (ritardo non misurato)', data: [], yAxisID: 'y', showLine: false, pointRadius: 5, pointStyle: 'rectRot', backgroundColor: 'transparent', borderWidth: 2 }] } });
 
   const c1 = baseOpts('ore dall\'avvio'); c1.scales.y = { title: { display: true, text: 'V / V₀' } };
   chCmp = new Chart($('chCmp'), { type: 'line', options: c1, data: { datasets: [] } });
@@ -108,7 +109,7 @@ const serSel = () => { try { return JSON.parse(localStorage.getItem('serSel')) |
 function tempRangeLo() {
   const H = +$('tempRange').value, now = Date.now();
   const run = S.runs.find((r) => r.id === S.live?.run);
-  return { lo: H ? now - H * 3600e3 : (run ? run.start : now - 24 * 3600e3), hi: now };
+  return { lo: H ? now - H * 3600e3 : (run ? run.start - (run.delayH || 0) * 3600e3 : now - 24 * 3600e3), hi: now };
 }
 function updateTempChart() {
   const now = Date.now(), sel = serSel();
@@ -147,6 +148,9 @@ function updateGrowChart() {
     while (b < sm.length - 1 && sm[b + 1].t <= sm[i].t + K) b++;
     if (sm[b].t - sm[a].t > 10 * 60e3) d.push({ x: sm[i].t, y: ((sm[b].v - sm[a].v) / v0) / ((sm[b].t - sm[a].t) / 3600e3) });
   }
+  // ritardo: il tratto prima dell'avvio non e' misurato, quindi niente linea: solo il punto del rinfresco
+  chGrow.data.datasets[3].data = run?.delayH > 0 ? [{ x: run.start - run.delayH * 3600e3, y: v0 }] : [];
+  Object.assign(chGrow.data.datasets[3], { borderColor: css('--accent') });
   chGrow.data.datasets[1].data = d; S.sGrow = d.length ? d[d.length - 1].y : null;
   chGrow.$phases = rows.map((r) => ({ t: r.t, f: r.f }));
   const rg = tempRangeLo(); chGrow.options.scales.x.min = rg.lo; chGrow.options.scales.x.max = rg.hi;
