@@ -279,8 +279,9 @@
         <div class="chips">
           <label class="chk"><input id="ntfyGuasti" type="checkbox" checked> Guasti e malfunzionamenti</label>
           <label class="chk"><input id="ntfyRinf" type="checkbox" checked> Quando rinfrescare</label>
+          <label class="chk"><input id="ntfySveglia" type="checkbox"> Sveglia: avviso di rinfresco a priorità massima (suona e vibra a lungo)</label>
         </div>
-        <div class="row wrap"><button id="btnNtfySave" class="btn primary">Salva</button><button id="btnNtfyTest" class="btn">Invia notifica di prova</button></div>
+        <div class="row wrap"><button id="btnNtfySave" class="btn primary">Salva</button><button id="btnNtfyTest" class="btn">Invia notifica di prova</button><button id="btnNtfyAlarm" class="btn">Prova la sveglia</button></div>
         <p id="ntfyMsg" class="muted small"></p>
         <p class="muted small">Finché non carichiamo il firmware 2.11 le notifiche partono da questa pagina, quindi solo se è aperta da qualche parte (anche in background). Con il 2.11 le manda direttamente la scheda.</p>
       </div>
@@ -351,6 +352,6 @@
 </form></dialog>
 
 <div id="toast" class="toast" role="status" hidden></div>
-<script type="module" src="app.js?v=m21"></script>
+<script type="module" src="app.js?v=m22"></script>
 </body>
 </html>

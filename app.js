@@ -537,7 +537,7 @@ async function loadNtfy() { if (!EV.ntfy) { try { EV.ntfy = (await db.getCfg('nt
 async function sendNtfy(e, kind) {
   const c = await loadNtfy();
   if (!c.topic || (kind === 'guasti' && c.guasti === false) || (kind === 'rinfresco' && c.rinfresco === false)) return false;
-  const pr = e.lvl === 'bad' ? 4 : e.lvl === 'act' ? 4 : 3;
+  const pr = (c.sveglia && (kind === 'rinfresco' || kind === 'sveglia') && (e.lvl === 'bad' || e.lvl === 'act')) ? 5 : e.lvl === 'bad' ? 4 : e.lvl === 'act' ? 4 : 3;
   const tags = e.lvl === 'bad' ? ['warning'] : e.lvl === 'act' ? ['bread'] : e.lvl === 'ok' ? ['white_check_mark'] : ['information_source'];
   try {
     const r = await fetch('https://ntfy.sh/', { method: 'POST', body: JSON.stringify({ topic: c.topic, title: 'Lievitatore: ' + e.title, message: e.msg || e.title, priority: pr, tags, click: location.origin + location.pathname }) });
@@ -564,7 +564,7 @@ function logCsv() {
 async function initNtfyUi() {
   const c = await loadNtfy();
   $('ntfyTopic').value = c.topic || ('lievitatore-' + Math.random().toString(36).slice(2, 10));
-  $('ntfyGuasti').checked = c.guasti !== false; $('ntfyRinf').checked = c.rinfresco !== false;
+  $('ntfyGuasti').checked = c.guasti !== false; $('ntfyRinf').checked = c.rinfresco !== false; $('ntfySveglia').checked = !!c.sveglia;
   $('ntfyMsg').textContent = c.topic ? `Attive sul canale «${c.topic}».` : 'Non ancora attive: scegli il canale e salva.';
 }
 
@@ -893,13 +893,19 @@ function wire() {
   $('btnNtfySave').addEventListener('click', async () => {
     const topic = $('ntfyTopic').value.trim();
     if (!/^[A-Za-z0-9_-]{8,64}$/.test(topic)) { $('ntfyMsg').textContent = 'Canale non valido: 8–64 caratteri tra lettere, numeri, - e _.'; return; }
-    EV.ntfy = { topic, guasti: $('ntfyGuasti').checked, rinfresco: $('ntfyRinf').checked };
+    EV.ntfy = { topic, guasti: $('ntfyGuasti').checked, rinfresco: $('ntfyRinf').checked, sveglia: $('ntfySveglia').checked };
     await db.setCfg('ntfy', EV.ntfy); $('ntfyMsg').textContent = `Salvato. Iscriviti a «${topic}» nell'app ntfy.`;
   });
   $('btnNtfyTest').addEventListener('click', async () => {
     if (!EV.ntfy?.topic) { $('ntfyMsg').textContent = 'Prima salva il canale.'; return; }
     const ok = await sendNtfy({ title: 'Notifica di prova', msg: 'Se la leggi sul telefono, le notifiche funzionano.', lvl: 'info' }, 'test');
     $('ntfyMsg').textContent = ok ? 'Inviata: controlla il telefono.' : 'Invio non riuscito (rete o canale).';
+  });
+  $('btnNtfyAlarm').addEventListener('click', async () => {
+    if (!EV.ntfy?.topic) { $('ntfyMsg').textContent = 'Prima salva il canale.'; return; }
+    const prev = EV.ntfy.sveglia; EV.ntfy.sveglia = true;
+    const ok = await sendNtfy({ title: 'Prova sveglia: rinfresca il lievito', msg: 'Priorità massima. Se il telefono ha suonato o vibrato a lungo, la sveglia funziona.', lvl: 'act' }, 'sveglia');
+    EV.ntfy.sveglia = prev; $('ntfyMsg').textContent = ok ? 'Sveglia di prova inviata.' : 'Invio non riuscito (rete o canale).';
   });
   $('btnClean').addEventListener('click', async () => { const n = await db.cleanIdle(7); $('cleanMsg').textContent = `Eliminati ${n} campioni.`; });
   $('btnLogout').addEventListener('click', () => db.signOut());
