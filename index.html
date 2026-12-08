@@ -167,7 +167,7 @@
         </fieldset>
         <fieldset>
           <legend>Quando è pronto</legend>
-          <label class="inline"><input id="fCold" type="checkbox" checked> Raffredda in automatico: porta la cella a <input id="fColdT" type="number" min="4" max="18" step="0.5" value="7" class="short"> °C quando la velocità di crescita scende al <input id="fColdP" type="number" min="20" max="90" step="5" value="50" class="short"> % del massimo <span class="muted small">(sperimentale: 100% = ancora al massimo, 0% = ferma)</span></label>
+          <label class="inline"><input id="fCold" type="checkbox" checked autocomplete="off"> Raffredda in automatico: porta la cella a <input id="fColdT" type="number" min="4" max="18" step="0.5" value="7" class="short"> °C quando la velocità di crescita scende al <input id="fColdP" type="number" min="20" max="90" step="5" value="50" class="short"> % del massimo <span class="muted small">(sperimentale: 100% = ancora al massimo, 0% = ferma). Parte comunque a fine fase esponenziale prevista o se il volume supera il picco.</span></label>
           <p class="muted small">100% = fine della fase esponenziale, il momento giusto per rinfrescare; il picco è verso il 110%. Scatta solo se il volume è già salito (almeno ×1,5), oppure se la scheda segnala il picco. Il lievito resta al freddo finché non lo rinfreschi. Lo comanda questa pagina: tienila aperta. Puoi cambiare tutto durante il ciclo da «Al pronto: frigo».</p>
         </fieldset>
         <label>Note<textarea id="fNotes" rows="2" maxlength="300"></textarea></label>
@@ -352,6 +352,6 @@
 </form></dialog>
 
 <div id="toast" class="toast" role="status" hidden></div>
-<script type="module" src="app.js?v=m22"></script>
+<script type="module" src="app.js?v=m23"></script>
 </body>
 </html>

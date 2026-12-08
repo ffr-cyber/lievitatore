@@ -387,10 +387,15 @@ async function coldTick(L, run) {
   if (!ac || !ac.on || ac.done || cold.busy || L.run !== run.id) return;
   if (run.preheat && !run.preheat.done) return;
   const P = progress(L), rr = rateRel(S.growD);
-  let fire = FASI_PICCO.includes(L.fase);
+  let fire = FASI_PICCO.includes(L.fase), why = '';
   if (ac.mode === 'vel') {                          // nuovo criterio: velocita' di crescita scesa al x% del massimo (dopo il massimo), volume >= x1,3, per almeno 10 min
     const ok = rr && rr.passed && rr.rel <= (ac.at || 50) / 100 && num(L.V) && L.V >= 1.3;
     if (ok) { cold.since = cold.since || Date.now(); if (Date.now() - cold.since >= 600e3) fire = true; } else cold.since = 0;
+    // 08/12: dai cicli reali la velocita' non cala piano: resta alta fino al picco e poi crolla, quindi il solo 50% arriva tardi.
+    // Rete di sicurezza: fine della fase esponenziale prevista dal modello (avanzamento 100%) oppure volume gia' sceso sotto il massimo.
+    if (num(L.V) && L.V >= 1.3 && P >= 1) { fire = true; why = 'fine fase esponenziale prevista'; }
+    const vmx = Math.max(...(S.runSeries || []).filter((x) => num(x.vf)).map((x) => x.vf), 0);
+    if (num(L.V) && L.V >= 1.3 && L.V < vmx - 0.04) { fire = true; why = 'il volume ha superato il picco'; }
   } else fire = fire || (P >= (ac.at || 100) / 100 && num(L.V) && L.V >= 1.5);
   if (!fire) return;
   cold.busy = true;
@@ -400,7 +405,7 @@ async function coldTick(L, run) {
     if (r.ok) {
       await db.updateRun(run.id, { 'autoCold/done': true, 'autoCold/doneAt': Date.now(), 'autoCold/from': num(L.tset) ? L.tset : null, 'autoCold/rel': rr ? +rr.rel.toFixed(3) : null, 'autoCold/V': num(L.V) ? +L.V.toFixed(3) : null, 'autoCold/P': +P.toFixed(3) });
       toast(`Pronto: cella portata a ${fmt(T, 1)} °C`);
-      logEv('autocold', 'act', 'Cella portata al freddo', `Velocità di crescita al ${rr ? fmt(rr.rel * 100, 0) : '—'}% del massimo (×${fmt(L.V, 2)}): setpoint a ${fmt(T, 1)} °C. Rinfresca quando puoi.`, 'rinfresco', { run: run.id });
+      logEv('autocold', 'act', 'Cella portata al freddo', `${why ? why[0].toUpperCase() + why.slice(1) : 'Velocità di crescita al ' + (rr ? fmt(rr.rel * 100, 0) : '—') + '% del massimo'} (×${fmt(L.V, 2)}): setpoint a ${fmt(T, 1)} °C. Rinfresca quando puoi.`, 'rinfresco', { run: run.id });
     }
   } finally { cold.busy = false; }
 }
@@ -408,7 +413,7 @@ const rateInfoNow = () => rateRel(S.growD);
 function renderCold(L, run) {
   const b = $('btnCold'), info = $('coldInfo'), ac = run?.autoCold;
   b.hidden = !run; if (!run) { info.textContent = ''; return; }
-  info.textContent = ac?.on ? (ac.done ? `Raffreddamento automatico: cella portata a ${fmt(ac.t, 1)} °C alle ${hhmm(ac.doneAt)}.` : (ac.mode === 'vel' ? `Quando la velocità di crescita scende al ${fmt(ac.at, 0)}% del massimo la cella passa a ${fmt(ac.t, 1)} °C.${(() => { const r = rateInfoNow(); return r ? ` Ora è al ${fmt(Math.max(0, r.rel) * 100, 0)}%${r.passed ? '' : ' (sta ancora accelerando)'}.` : ''; })()}` : `Al pronto (avanzamento ${fmt(ac.at, 0)}%) la cella passa a ${fmt(ac.t, 1)} °C.`)) : 'Raffreddamento automatico non attivo.';
+  info.textContent = ac?.on ? (ac.done ? `Raffreddamento automatico: cella portata a ${fmt(ac.t, 1)} °C alle ${hhmm(ac.doneAt)}.` : (ac.mode === 'vel' ? `Quando la velocità di crescita scende al ${fmt(ac.at, 0)}% del massimo la cella passa a ${fmt(ac.t, 1)} °C (o a fine fase esponenziale prevista, o se il volume ha superato il picco).${(() => { const r = rateInfoNow(); return r ? ` Ora è al ${fmt(Math.max(0, r.rel) * 100, 0)}%${r.passed ? '' : ' (sta ancora accelerando)'}.` : ''; })()}` : `Al pronto (avanzamento ${fmt(ac.at, 0)}%) la cella passa a ${fmt(ac.t, 1)} °C.`)) : 'Raffreddamento automatico non attivo.';
 }
 function openCold() {
   const run = S.runs.find((r) => r.id === S.live?.run); if (!run) return;
@@ -831,6 +836,7 @@ function wire() {
     if (!await confirmDlg('Tara del contenitore', '<p>Il contenitore è <b>vuoto</b>, il disco è in fondo e il laser è montato?</p>')) return;
     cmd('tara', {}, 'Tara eseguita');
   });
+  $('fCold').checked = true;   // default acceso (il browser potrebbe ripristinare lo stato precedente)
   $('formNuovo').addEventListener('submit', startRun);
   ['fGs', 'fGf', 'fGw', 'fR', 'fRc', 'fIdr', 'fIdrc', 'fDelay', 'fTinit', 'fOre', 'fTset', 'fPre', 'fPreT', 'fPreH'].forEach((i) => $(i).addEventListener('input', renderNuovoForecast));
   document.querySelectorAll('input[name=modo]').forEach((r) => r.addEventListener('change', () => { renderMix(); renderNuovoForecast(); }));
