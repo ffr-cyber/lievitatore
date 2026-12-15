@@ -1,6 +1,6 @@
 // app.js - interfaccia del lievitatore
 import { openDb } from './db.js?v=m8';
-import { MP, TLIM, SHAPE, kT, doseAcc, doseStats, doughMass, rhoAdditive, densityK, volumeSuggerito, calibrate, consiglia, giudicaScelta, statoLievito, serieCalda, FONTI_RINFRESCO, predictHours, predictCurve, usableRuns, fitCurve, curveV, advise, health, coverage, nextTests, T_BANDS, REF_1_1 } from './model.js?v=m24';
+import { MP, TLIM, SHAPE, kT, doseAcc, doseStats, doughMass, rhoAdditive, densityK, volumeSuggerito, calibrate, consiglia, giudicaScelta, statoLievito, serieCalda, FONTI_RINFRESCO, predictHours, predictCurve, usableRuns, fitCurve, curveV, advise, health, coverage, nextTests, T_BANDS, REF_1_1 } from './model.js?v=m25';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -301,6 +301,7 @@ function renderNext(L) {
   } else out.push('<p><b>Quando:</b> appena puoi: nessun ciclo è in corso.</p>');
   const adv = consiglia(S.runs, cal); S.adv = adv;
   out.push(advisorHtml(adv));
+  proponiDosi(adv, false); inviaDosiLcd(adv, L);
   const rows = [6, 10, 16].map((o) => advise(cal, o, idr, [Rb])[0]);
   out.push(`<p class="small muted">Temperatura per il rinfresco 1 : ${Rb} (acqua ${idr}%) se lo vuoi pronto tra: ` + rows.map((r, i) => `${[6, 10, 16][i]} h → ${r.feasible ? fmt(r.Treq, 1) + ' °C' : (r.early ? 'troppo lento' : 'troppo rapido')}`).join(' · ') + '</p>');
   box.className = ''; box.innerHTML = out.join('');
@@ -316,15 +317,40 @@ function advisorHtml(a) {
     <details class="src"><summary>Fonti e limiti</summary><ul>${FONTI_RINFRESCO.map(([t, u]) => `<li><a href="${u}" target="_blank" rel="noopener">${esc(t)}</a></li>`).join('')}</ul>
     <p class="muted">La letteratura non indica ore o temperature precise per rinfrescare: queste soglie sono prudenti e il programma le confronta con i tuoi cicli. Acetico o lattico non si misura dalla curva: lo deduce dall'odore che indichi a fine ciclo e dall'esito.</p></details></div>`;
 }
-function applyAdvice(a) {
-  document.querySelector('input[name=modo][value=rapporti]').checked = true;
-  const setSel = (id, idc, v) => { const sel = $(id); if ([...sel.options].some((o) => o.value !== 'custom' && +o.value === +v)) sel.value = String([...sel.options].find((o) => +o.value === +v).value); else { sel.value = 'custom'; $(idc).value = v; } };
-  setSel('fR', 'fRc', a.R); setSel('fIdr', 'fIdrc', a.idr);
+// ---- dosi del rinfresco: grammi di default, obiettivo 100/120/150 g di lievito
+const target = () => +$('fTarget').value || 120;
+function doseSet(tot, R, idr) {                 // grammi interi di lievito, farina, acqua per ottenere circa "tot" g
+  const S = Math.max(1, Math.round(tot / (1 + R + (R * idr) / 100))), F = Math.round(S * R), W = Math.round((F * idr) / 100);
+  return { S, F, W, M: S + F + W };
+}
+function mettiDosi(d) { $('fGs').value = d.S; $('fGf').value = d.F; $('fGw').value = d.W; }
+function proponiDosi(a, forza) {                // pre-compila dosi e temperatura (se non le hai gia' toccate)
+  if (!forza && $('formNuovo').dataset.touched === '1') return;
+  document.querySelector('input[name=modo][value=dosi]').checked = true;
+  mettiDosi(doseSet(target(), a.R, a.idr));
   document.querySelector('input[name=plan][value=fissa]').checked = true;
   $('fTset').value = Math.min(29, Math.max(4, a.T));
-  ['fR', 'fIdr', 'fTset'].forEach((i) => $(i).dispatchEvent(new Event('input')));
-  showTab('nuovo'); toast(`Precompilato: 1 : ${a.R}, acqua ${a.idr}%, ${fmt(a.T, 0)} °C`);
+  ['fGs', 'fTset'].forEach((i) => $(i).dispatchEvent(new Event('input')));
 }
+let lcdBusy = false;
+async function inviaDosiLcd(a, L) {             // manda al display della scheda le dosi per 100/120/150 g
+  const online = L && Date.now() / 1000 - L.ts < 300;
+  if (!online || lcdBusy) return;
+  const d = [100, 120, 150].map((t) => { const x = doseSet(t, a.R, a.idr); return [t, x.S, x.F, x.W]; });
+  const pay = { T: +a.T, R: +a.R, idr: +a.idr, d }, key = JSON.stringify(pay);
+  let old = ''; try { old = localStorage.getItem('lcdDosi') || ''; } catch (e) { /* ignore */ }
+  if (old === key) return;
+  lcdBusy = true;
+  try { const r = await db.sendCmd('dosi', pay); if (r.ok) { try { localStorage.setItem('lcdDosi', key); } catch (e) { /* ignore */ } } } finally { lcdBusy = false; }
+}
+function applyAdvice(a) { proponiDosi(a, true); $('formNuovo').dataset.touched = ''; showTab('nuovo'); toast(`Precompilato: ${target()} g di lievito, 1 : ${a.R}, acqua ${a.idr}%, ${fmt(a.T, 0)} °C`); }
+function cambiaModo() {                         // passando da dosi a percentuali (e viceversa) i valori si convertono
+  const setSel = (id, idc, v) => { const sel = $(id); const o = [...sel.options].find((x) => x.value !== 'custom' && +x.value === +v); if (o) sel.value = o.value; else { sel.value = 'custom'; $(idc).value = v; } };
+  if (dosi()) { const S0 = +$('fStarter').value, R = getRsel(), idr = getIdrSel(); if (S0 > 0 && R > 0 && idr > 0) mettiDosi(doseSet(S0 * (1 + R + (R * idr) / 100), R, idr)); }
+  else { const s0 = +$('fGs').value, f = +$('fGf').value, w = +$('fGw').value; if (s0 > 0 && f > 0) { $('fStarter').value = s0; setSel('fR', 'fRc', +(f / s0).toFixed(2)); if (w > 0) setSel('fIdr', 'fIdrc', Math.round((100 * w) / f)); } }
+}
+const getRsel = () => ($('fR').value === 'custom' ? +$('fRc').value : +$('fR').value);
+const getIdrSel = () => ($('fIdr').value === 'custom' ? +$('fIdrc').value : +$('fIdr').value);
 
 // ---- nuovo rinfresco: masse dell'impasto e volume iniziale consigliato
 const dosi = () => document.querySelector('input[name=modo]:checked').value === 'dosi';
@@ -678,7 +704,7 @@ function camTick() {
 
 // ------------------------------------------------------------------ nuovo rinfresco
 async function startRun(ev) {
-  ev.preventDefault();
+  ev.preventDefault(); $('formNuovo').dataset.touched = '';
   const msg = $('nuovoMsg'); msg.textContent = '';
   const R = +getR().toFixed(2), idr = +getIdr().toFixed(1), vol0 = +$('fVol0').value, starter = getStarter();
   const plan = document.querySelector('input[name=plan]:checked').value, ore = +$('fOre').value;
@@ -873,7 +899,11 @@ function wire() {
   $('fCold').checked = true;   // default acceso (il browser potrebbe ripristinare lo stato precedente)
   $('formNuovo').addEventListener('submit', startRun);
   ['fGs', 'fGf', 'fGw', 'fR', 'fRc', 'fIdr', 'fIdrc', 'fDelay', 'fTinit', 'fOre', 'fTset', 'fPre', 'fPreT', 'fPreH'].forEach((i) => $(i).addEventListener('input', renderNuovoForecast));
-  document.querySelectorAll('input[name=modo]').forEach((r) => r.addEventListener('change', () => { renderMix(); renderNuovoForecast(); }));
+  ['fGs', 'fGf', 'fGw', 'fR', 'fRc', 'fIdr', 'fIdrc', 'fStarter', 'fTset', 'fOre'].forEach((i) => $(i).addEventListener('input', (e) => { if (e.isTrusted) $('formNuovo').dataset.touched = '1'; }));
+  document.querySelectorAll('input[name=modo],input[name=plan]').forEach((r) => r.addEventListener('change', (e) => { if (e.isTrusted) $('formNuovo').dataset.touched = '1'; }));
+  $('fTarget').addEventListener('change', () => { try { localStorage.setItem('fTarget', $('fTarget').value); } catch (e) { /* ignore */ } if (S.adv) proponiDosi(S.adv, true); renderMix(); renderNuovoForecast(); });
+  try { const t = localStorage.getItem('fTarget'); if (t && [...$('fTarget').options].some((o) => o.value === t)) $('fTarget').value = t; } catch (e) { /* ignore */ }
+  document.querySelectorAll('input[name=modo]').forEach((r) => r.addEventListener('change', () => { cambiaModo(); renderMix(); renderNuovoForecast(); }));
   ['fGs', 'fGf', 'fGw', 'fR', 'fRc', 'fIdr', 'fIdrc', 'fStarter'].forEach((i) => $(i).addEventListener('input', renderMix));
   $('fVol0').addEventListener('input', () => { $('fVol0').dataset.manual = $('fVol0').value ? '1' : ''; renderMix(); });
   renderMix();
