@@ -84,8 +84,8 @@ dialog::backdrop { background: rgba(0,0,0,.45); } .dlg { padding: 16px; }
 .side { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 4px 0 8px; font-variant-numeric: tabular-nums; } .side .label { margin-right: 4px; } .side b { font-size: 1.15rem; }
 .btn.plus { font-size: 1.4rem; line-height: 1; min-width: 44px; padding: 4px 14px; }
 input:disabled { background: var(--line); color: var(--muted); cursor: not-allowed; }
-:root { --c-dht: #a4601a; --c-gov: #2c8a57; --c-ext: #8a8a8a; --c-sp: #7a4fd0; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --c-dht: #e0a15a; --c-gov: #5cc48b; --c-ext: #b0aaa0; --c-sp: #a98bf0; } }
+:root { --c-dht: #a4601a; --c-gov: #2c8a57; --c-ext: #8a8a8a; --c-sp: #7a4fd0; --c-imp: #c2255c; --c-cs: #3b7dd8; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --c-dht: #e0a15a; --c-gov: #5cc48b; --c-ext: #b0aaa0; --c-sp: #a98bf0; --c-imp: #f06595; --c-cs: #74a7f0; } }
 .grid.g3 { grid-template-columns: repeat(3, 1fr); margin-bottom: 0; } .grid.g3 .val { font-size: 1.3rem; }
 .card .grid .metric { box-shadow: none; background: var(--bg); }
 .val .sm { font-size: .8rem; font-weight: 400; }
@@ -106,3 +106,9 @@ input:disabled { background: var(--line); color: var(--muted); cursor: not-allow
 .btn.small { padding: 2px 10px; font-size: .85rem; }
 .tbl { width: 100%; border-collapse: collapse; font-size: .9rem; }
 .tbl th, .tbl td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line, #8883); }
+
+/* 2.13: consigliere di rinfresco */
+.advice { border-left: 4px solid var(--c-sp); padding: 8px 12px; margin: 8px 0; background: rgba(122,79,208,.06); border-radius: 6px; }
+.advice h4 { margin: 0 0 4px; font-size: 1.02em; }
+.advice ul { margin: 6px 0 6px 18px; padding: 0; }
+.advice .src { font-size: .82em; }

@@ -1,6 +1,6 @@
 // app.js - interfaccia del lievitatore
 import { openDb } from './db.js?v=m8';
-import { MP, TLIM, SHAPE, kT, doseAcc, doseStats, doughMass, rhoAdditive, densityK, volumeSuggerito, calibrate, predictHours, predictCurve, usableRuns, fitCurve, curveV, advise, health, coverage, nextTests, T_BANDS, REF_1_1 } from './model.js?v=m7';
+import { MP, TLIM, SHAPE, kT, doseAcc, doseStats, doughMass, rhoAdditive, densityK, volumeSuggerito, calibrate, consiglia, giudicaScelta, statoLievito, serieCalda, FONTI_RINFRESCO, predictHours, predictCurve, usableRuns, fitCurve, curveV, advise, health, coverage, nextTests, T_BANDS, REF_1_1 } from './model.js?v=m24';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -65,7 +65,8 @@ function makeCharts() {
   chTemp = new Chart($('chTemp'), { type: 'line', options: o, data: { datasets: [
     { label: 'DHT11', data: [], spanGaps: 2700000 }, { label: 'Esterna', data: [], borderDash: [4, 4], spanGaps: 2700000 },
     { label: 'Setpoint', data: [], borderDash: [8, 3], stepped: 'before', spanGaps: 2700000 },
-    { label: '', data: [], hidden: true }, { label: 'Govee', data: [], spanGaps: 2700000 }] } });
+    { label: '', data: [], hidden: true }, { label: 'Govee', data: [], spanGaps: 2700000 },
+    { label: 'Impasto', data: [], spanGaps: 2700000 }, { label: 'Aria richiesta', data: [], borderDash: [2, 3], stepped: 'before', spanGaps: 2700000 }] } });
   const st = baseOpts(); st.scales.x.ticks = { callback: (v) => fmtClock(v), maxTicksLimit: 6 };
   st.layout = { padding: { right: 56 } }; st.scales.y = { afterFit: (a) => { a.width = 52; }, min: -1.4, max: 1.4, ticks: { stepSize: 1, callback: (v) => (v === 1 ? 'Caldo' : v === 0 ? 'off' : v === -1 ? 'Freddo' : '') } };
   st.plugins.legend = { display: false }; st.plugins.tooltip = { enabled: false };
@@ -98,6 +99,8 @@ function paintCharts() {
   Object.assign(chTemp.data.datasets[1], { borderColor: css('--c-ext'), backgroundColor: css('--c-ext') });
   Object.assign(chTemp.data.datasets[2], { borderColor: css('--c-sp'), backgroundColor: css('--c-sp'), borderWidth: 1.8 });
   Object.assign(chTemp.data.datasets[4], { borderColor: css('--c-gov'), backgroundColor: css('--c-gov') });
+  Object.assign(chTemp.data.datasets[5], { borderColor: css('--c-imp'), backgroundColor: css('--c-imp'), borderWidth: 2.6 });
+  Object.assign(chTemp.data.datasets[6], { borderColor: css('--c-cs'), backgroundColor: css('--c-cs'), borderWidth: 1.2 });
   Object.assign(chGrow.data.datasets[0], { borderColor: acc, backgroundColor: acc });
   Object.assign(chGrow.data.datasets[1], { borderColor: cool, backgroundColor: cool });
   Object.assign(chGrow.data.datasets[2], { borderColor: rgba(acc.startsWith('#') ? acc : '#a4601a', 0.35), backgroundColor: rgba(acc.startsWith('#') ? acc : '#a4601a', 0.35) });
@@ -105,7 +108,10 @@ function paintCharts() {
   chTemp.update('none'); chGrow.update('none'); chCmp.update('none'); chCmpT.update('none');
 }
 
-const serSel = () => { try { return JSON.parse(localStorage.getItem('serSel')) || ['0', '2', 's']; } catch (e) { return ['0', '2', 's']; } };
+const serSel = () => { try {
+  let v = JSON.parse(localStorage.getItem('serSel')) || ['0', '5', '2', 's'];
+  if (!localStorage.getItem('serSel213')) { if (!v.includes('5')) v.push('5'); localStorage.setItem('serSel213', '1'); localStorage.setItem('serSel', JSON.stringify(v)); }   // 2.13: la curva dell'impasto compare da sola la prima volta
+  return v; } catch (e) { return ['0', '5', '2', 's']; } };
 function tempRangeLo() {
   const H = +$('tempRange').value, now = Date.now();
   const run = S.runs.find((r) => r.id === S.live?.run);
@@ -118,7 +124,8 @@ function updateTempChart() {
   const pt = (k) => rows.filter((r) => num(r[k])).map((r) => ({ x: r.t, y: r[k] }));
   chTemp.data.datasets[0].data = pt('ti'); chTemp.data.datasets[1].data = pt('te');
   chTemp.data.datasets[2].data = pt('sp'); chTemp.data.datasets[4].data = pt('tg');
-  [0, 1, 2, 4].forEach((i) => { chTemp.data.datasets[i].hidden = !sel.includes(String(i)); });
+  chTemp.data.datasets[5].data = pt('tp'); chTemp.data.datasets[6].data = pt('sc');
+  [0, 1, 2, 4, 5, 6].forEach((i) => { chTemp.data.datasets[i].hidden = !sel.includes(String(i)); });
   chTemp.options.scales.x.min = lo; chTemp.options.scales.x.max = now;
   chTemp.update('none');
   $('stWrap').hidden = !sel.includes('s');
@@ -199,6 +206,8 @@ function alerts(L) {
       if (spread <= 2) a.push(['warn', 'Il laser non vede variazioni', `Da ${fmtDur(h)} la distanza resta a ${fmt(ds[ds.length - 1], 0)} mm (±${fmt(spread / 2, 0)}): se l'impasto sta salendo, il bersaglio non lo segue o il fascio non arriva alla superficie.`]); }
   }
   if (L && L.laserOk === false) a.push(['bad', 'Laser non trovato', 'La scheda non vede il VL53L0X: controlla i collegamenti SDA/SCL/VIN/GND.']);
+  if (L && num(L.dsN) && L.dsN >= 1 && !num(L.timp) && L.dsN < 2) a.push(['warn', 'Una sola sonda DS18B20', 'La scheda vede una sola sonda: la cella è regolata, ma il lievito non è misurato. Controlla il collegamento della seconda sonda.']);
+  if (L && num(L.dsN) && L.dsN >= 2 && num(L.timpAge) && L.timpAge > 300) a.push(['bad', 'Sonda impasto muta', `Nessuna lettura dalla sonda nell'impasto da ${fmtDur(L.timpAge / 3600)}: la cella viene regolata solo sull'aria.`]);
   if (L?.coda > 5) a.push(['info', 'Dati in arrivo', `La scheda ha ${L.coda} misure in attesa di invio (rete lenta o assente da poco).`]);
   if (L?.riserva) a.push(['warn', 'Regolazione sul Govee', 'Il DHT11 non risponde: la scheda regola sulla temperatura del Govee (aggiornata ogni ~5 min).']);
   if (L?.fault && /sensore/.test(L.faultMsg || '')) a.push(['bad', 'DHT11 muto', `Il sensore interno non risponde: il valore ${fmt(L.tin, 1)} °C è l'ultimo letto, non quello attuale. Prova a scollegare e ricollegare l'alimentazione della scheda; il Govee segna ${fmt(L.tg, 1)} °C.`]);
@@ -290,12 +299,31 @@ function renderNext(L) {
     out.push(S.etaMs ? `<p><b>Quando:</b> rinfresca quando finisce la fase esponenziale, previsto alle <b>${hhmm(S.etaMs)}</b>${S.etaEnd ? `, e comunque entro il picco verso le <b>${hhmm(S.etaEnd)}</b>` : ''}. Oltre il picco il lievito si acidifica e il ciclo successivo parte con una latenza più lunga. Per anticipare o ritardare usa «Modifica setpoint».</p>`
       : '<p><b>Quando:</b> appena la fase passa a «pronto» (vedi sopra).</p>');
   } else out.push('<p><b>Quando:</b> appena puoi: nessun ciclo è in corso.</p>');
-  out.push(weak
-    ? `<p><b>Cosa:</b> rinfresco di <b>recupero</b>: 1 : ${Rb}${best ? ` (il tuo migliore finora: ×${fmt(best.peakV, 1)} con 1 : ${best.ratio}, T media ${fmt(best.tMean, 0)} °C)` : ''} a 26–28 °C. Scarta quasi tutto e lascia circa un quarto del peso totale come inoculo, in contenitore pulito. Evita il freddo finché non raddoppia con regolarità: gli ultimi cicli sono lenti o poco sviluppati.</p>`
-    : `<p><b>Cosa:</b> il lievito è in forma: <b>1 : 2</b> a 15–18 °C per mantenerlo, oppure <b>1 : 1</b> a 26–28 °C per produrre.</p>`);
+  const adv = consiglia(S.runs, cal); S.adv = adv;
+  out.push(advisorHtml(adv));
   const rows = [6, 10, 16].map((o) => advise(cal, o, idr, [Rb])[0]);
   out.push(`<p class="small muted">Temperatura per il rinfresco 1 : ${Rb} (acqua ${idr}%) se lo vuoi pronto tra: ` + rows.map((r, i) => `${[6, 10, 16][i]} h → ${r.feasible ? fmt(r.Treq, 1) + ' °C' : (r.early ? 'troppo lento' : 'troppo rapido')}`).join(' · ') + '</p>');
   box.className = ''; box.innerHTML = out.join('');
+  const bu = $('btnUsaCons'); if (bu) bu.onclick = () => applyAdvice(S.adv);
+}
+function advisorHtml(a) {
+  const st = a.stato, rr = Number.isInteger(a.R) ? a.R : a.R.toFixed(1).replace('.', ',');
+  return `<div class="advice"><h4>${esc(a.titolo)}</h4>
+    <p class="small muted">Stato del lievito: <b>${esc(st.label)}</b> — ${esc(st.detail)}</p>
+    <p><b>Rinfresco consigliato:</b> 1 : ${rr}, acqua ${fmt(a.idr, 0)}%, a <b>${fmt(a.T, 0)} °C</b>${a.ore ? ` → pronto dopo circa ${fmtDur(a.ore)}` : ''}.<br><b>Quando prenderlo:</b> ${esc(a.quando)}</p>
+    <ul>${a.motivi.map((m) => `<li>${esc(m)}</li>`).join('')}</ul>
+    <p><button type="button" class="btn small" id="btnUsaCons">Usa nel nuovo rinfresco</button> <span class="muted small">Puoi cambiare tutto: se la scelta è poco adatta ti avviso, poi decidi tu.</span></p>
+    <details class="src"><summary>Fonti e limiti</summary><ul>${FONTI_RINFRESCO.map(([t, u]) => `<li><a href="${u}" target="_blank" rel="noopener">${esc(t)}</a></li>`).join('')}</ul>
+    <p class="muted">La letteratura non indica ore o temperature precise per rinfrescare: queste soglie sono prudenti e il programma le confronta con i tuoi cicli. Acetico o lattico non si misura dalla curva: lo deduce dall'odore che indichi a fine ciclo e dall'esito.</p></details></div>`;
+}
+function applyAdvice(a) {
+  document.querySelector('input[name=modo][value=rapporti]').checked = true;
+  const setSel = (id, idc, v) => { const sel = $(id); if ([...sel.options].some((o) => o.value !== 'custom' && +o.value === +v)) sel.value = String([...sel.options].find((o) => +o.value === +v).value); else { sel.value = 'custom'; $(idc).value = v; } };
+  setSel('fR', 'fRc', a.R); setSel('fIdr', 'fIdrc', a.idr);
+  document.querySelector('input[name=plan][value=fissa]').checked = true;
+  $('fTset').value = Math.min(29, Math.max(4, a.T));
+  ['fR', 'fIdr', 'fTset'].forEach((i) => $(i).dispatchEvent(new Event('input')));
+  showTab('nuovo'); toast(`Precompilato: 1 : ${a.R}, acqua ${a.idr}%, ${fmt(a.T, 0)} °C`);
 }
 
 // ---- nuovo rinfresco: masse dell'impasto e volume iniziale consigliato
@@ -361,6 +389,8 @@ function renderNuovoForecast() {
     if (T > TLIM.max) txt += ` Attenzione: oltre ${TLIM.max} °C la cella non arriva: serve più tempo.`;
   }
   $('fPrev').textContent = txt;
+  const jw = giudicaScelta(S.runs, R, idr, T);
+  $('fAdvWarn').innerHTML = jw.map(([k, m]) => `<div class="alert ${k}"><b>Attenzione</b>${esc(m)}</div>`).join('');
   return { T, ore, preOn: preOn && cold, preT, preH };
 }
 
@@ -595,7 +625,10 @@ function renderLive() {
   $('mAum').textContent = num(L.V) && L.run ? `×${fmt(L.V, 2)}` : '—';
   $('mAumSub').textContent = num(L.V) && L.run ? `${L.V >= 1 ? '+' : ''}${fmt((L.V - 1) * 100, 0)}% sul volume iniziale` : '';
   const r0 = S.runs.find((r) => r.id === L.run); $('mV0').textContent = r0?.vol0 ? fmt(r0.vol0, 0) : '—';
-  $('mTin').textContent = num(L.tin) ? `${fmt(L.tin)} °C` : '—'; $('mHin').textContent = num(L.hin) ? `UR ${fmt(L.hin, 0)}%` : '';
+  $('mTin').textContent = num(L.tin) ? `${fmt(L.tin)} °C` : '—';
+  $('mHin').textContent = num(L.hext) ? `stanza ${fmt(L.text, 1)} °C · UR ${fmt(L.hext, 0)}%` : (num(L.hin) ? `UR ${fmt(L.hin, 0)}%` : '');
+  $('mTimp').textContent = num(L.timp) ? `${fmt(L.timp)} °C` : '—';
+  $('mTimpSub').textContent = !num(L.timp) ? (L.dsN === 1 ? 'trovata una sola sonda DS18B20' : 'sonda non collegata') : (L.casc ? `${L.pre ? 'preriscaldo' : 'a regime'} · aria cella ${fmt(L.tcelset, 1)} °C · τ ${fmtDur(L.tau / 3600)}${L.tauOk ? '' : ' (stima)'}${num(L.qW) && L.pre ? ` · ${fmt(Math.max(0, L.qW), 2)} W all'impasto` : ''}` : (num(L.tin) ? `Δ ${fmt(L.timp - L.tin)} °C rispetto alla cella` : ''));
   $('mTg').textContent = num(L.tg) ? `${fmt(L.tg)} °C` : '—';
   $('mTgSub').textContent = num(L.tg) ? `UR ${fmt(L.hg, 0)}% · ${L.gAgeS >= 0 ? Math.round(L.gAgeS / 60) + ' min fa' : ''}${L.gbat >= 0 ? ' · batt. ' + L.gbat + '%' : ''}${num(L.tin) ? ' · Δ ' + fmt(L.tg - L.tin) + ' °C' : ''}` : 'non ricevuto (cloud Govee)';
   $('mPow').textContent = num(L.powerW) ? `${fmt(L.powerW, 1)} W` : '—';
@@ -683,13 +716,14 @@ async function finishRun() {
   $('eOk').disabled = true;
   try {
     const rows = await db.series(run.id, 5000);
-    const ti = rows.map((r) => r.ti).filter(num), fr = rows.find((r) => r.f >= 4);
+    const ti = rows.map((r) => (num(r.tp) ? r.tp : r.ti)).filter(num), fr = rows.find((r) => r.f >= 4);
+    const tgr = rows.filter((r) => num(r.f) && r.f >= 1 && r.f <= 3).map((r) => (num(r.tp) ? r.tp : r.ti)).filter(num);
     const dh = num(L.h) && num(L.h0) ? L.h - L.h0 : NaN;
     const fit = fitCurve(rows.filter((x) => num(x.vf)).map((x) => ({ h: (x.t - run.start) / 3600e3, v: x.vf })));
     const r = await db.sendCmd('stop', {});
     if (!r.ok) { msg.textContent = `Non riesco a fermare la scheda: ${r.msg}`; $('eOk').disabled = false; return; }
     await db.updateRun(run.id, { status: out === 'annullata' ? 'cancelled' : 'done', end: Date.now(), volFinal: vf, outcome: out,
-      rating: $('eRate').value ? +$('eRate').value : null, endNotes: $('eNotes').value.trim(),
+      rating: $('eRate').value ? +$('eRate').value : null, smell: $('eSmell').value || null, tGrow: tgr.length > 5 ? +(tgr.reduce((a, b) => a + b, 0) / tgr.length).toFixed(2) : null, endNotes: $('eNotes').value.trim(),
       fit: fit && fit.rmse < 0.12 ? { A: +fit.A.toFixed(3), k: +fit.k.toFixed(3), tm: +fit.tm.toFixed(3), readyH: +fit.readyH.toFixed(3), rmse: +fit.rmse.toFixed(4), peakH: +fit.peakH.toFixed(2), peakV: +fit.peakV.toFixed(3) } : null,
       dose: doseStats(rows, run.vol0, run.start, run.delayDose || 0),
       refr: (() => { const ac = run.autoCold; if (ac?.done && ac.rel != null) return { rel: ac.rel, V: ac.V, src: 'auto', at: ac.doneAt };

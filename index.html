@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>Lievitatore</title>
-<link rel="stylesheet" href="style.css?v=m2">
+<link rel="stylesheet" href="style.css?v=m3">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <meta name="theme-color" content="#a4601a">
@@ -55,7 +55,8 @@
 
       <div class="grid">
         <div class="card metric"><div class="label">Da rinfrescare</div><div class="val"><span id="mEta">—</span> <span id="mEtaStart" class="muted sm"></span></div><div id="mEtaSub" class="muted"></div></div>
-        <div class="card metric"><div class="label">Temp. DHT11 (scheda)</div><div id="mTin" class="val">—</div><div id="mHin" class="muted"></div></div>
+        <div class="card metric"><div class="label">Temp. cella (sonda)</div><div id="mTin" class="val">—</div><div id="mHin" class="muted"></div></div>
+        <div class="card metric"><div class="label">Temp. impasto</div><div id="mTimp" class="val">—</div><div id="mTimpSub" class="muted"></div></div>
         <div class="card metric"><div class="label">Aumento (V/V₀)</div><div id="mAum" class="val">—</div><div id="mAumSub" class="muted"></div></div>
         <div class="card metric"><div class="label">Avanzamento</div><div id="mP" class="val">—</div><div id="mForza" class="muted"></div></div>
       </div>
@@ -88,9 +89,11 @@
         <div class="chart"><canvas id="chGrow"></canvas></div>
         <p class="muted small">Volume (ml) mediato su circa mezz'ora (punti chiari = misure grezze) e crescita dV/dt. Le fasce colorate indicano la fase riconosciuta.</p>
         <div class="chips" id="serSel" role="group" aria-label="Grandezze da mostrare">
-          <label class="chk"><input type="checkbox" data-ser="0" checked><i style="background:var(--c-dht)"></i>DHT11</label>
+          <label class="chk"><input type="checkbox" data-ser="5" checked><i style="background:var(--c-imp)"></i>Impasto</label>
+          <label class="chk"><input type="checkbox" data-ser="0" checked><i style="background:var(--c-dht)"></i>Cella</label>
+          <label class="chk"><input type="checkbox" data-ser="6"><i style="background:var(--c-cs)"></i>Aria richiesta</label>
           <label class="chk"><input type="checkbox" data-ser="4"><i style="background:var(--c-gov)"></i>Govee</label>
-          <label class="chk"><input type="checkbox" data-ser="1"><i style="background:var(--c-ext)"></i>Esterna</label>
+          <label class="chk"><input type="checkbox" data-ser="1"><i style="background:var(--c-ext)"></i>Esterna (stanza)</label>
           <label class="chk"><input type="checkbox" data-ser="2" checked><i style="background:var(--c-sp)"></i>Setpoint</label>
           <label class="chk"><input type="checkbox" data-ser="s" checked><i style="background:var(--heat)"></i>Stato caldo/freddo</label>
         </div>
@@ -160,6 +163,7 @@
           <label class="inline"><input type="radio" name="plan" value="durata" checked> Scelgo il tempo: pronto tra <input id="fOre" type="number" min="2" max="48" step="0.5" value="6" class="short"> ore → temperatura calcolata <input id="fTcalc" type="number" step="0.1" class="short" disabled> °C</label>
           <label class="inline"><input type="radio" name="plan" value="fissa"> Scelgo la temperatura: <input id="fTset" type="number" min="4" max="29" step="0.5" value="26" class="short"> °C → pronto dopo <input id="fOcalc" type="number" step="0.1" class="short" disabled> ore</label>
           <p id="fPrev" class="muted"></p>
+          <div id="fAdvWarn"></div>
           <div id="preBox" hidden>
             <label class="inline"><input id="fPre" type="checkbox" checked> Lievitazione fredda (&lt;18 °C): parti prima a <input id="fPreT" type="number" min="18" max="29" step="0.5" value="26" class="short"> °C per <input id="fPreH" type="number" min="0.25" max="6" step="0.25" value="1" class="short"> ore</label>
             <p class="muted small">Serve a svegliare il lievito prima del freddo. Il passaggio alla temperatura finale lo comanda questa pagina: tienila aperta (anche in background) altrimenti il passaggio avviene alla prossima apertura.</p>
@@ -319,6 +323,7 @@
         <option value="ok">Pronto al punto giusto</option><option value="troppo_avanti">Troppo avanti</option>
         <option value="poco_sviluppato">Poco sviluppato</option><option value="acidita">Troppo acido</option>
         <option value="problema_tecnico">Problema tecnico (non usare per i consigli)</option><option value="annullata">Annullata</option></select></label>
+      <label>Odore<select id="eSmell"><option value="">—</option><option value="yogurt">Yogurt / latte</option><option value="aceto">Aceto, pungente</option><option value="alcol">Alcol, solvente</option><option value="neutro">Neutro, di farina</option></select></label>
       <label>Valutazione<select id="eRate"><option value="">—</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
     </div>
     <label class="inline"><input id="eCal" type="checkbox" checked> ricalcola la sezione del contenitore con questo volume</label>
@@ -352,6 +357,6 @@
 </form></dialog>
 
 <div id="toast" class="toast" role="status" hidden></div>
-<script type="module" src="app.js?v=m23"></script>
+<script type="module" src="app.js?v=m24"></script>
 </body>
 </html>

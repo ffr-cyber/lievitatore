@@ -137,7 +137,7 @@ export function doseAcc(rows, start, until = null) {
   let D = 0, T = null, last = null;
   for (const r of rows) {
     if (!finite(r.t) || r.t < start) continue;
-    const tt = finite(r.ti) ? r.ti : finite(r.tg) ? r.tg : T;
+    const tt = finite(r.tp) ? r.tp : finite(r.ti) ? r.ti : finite(r.tg) ? r.tg : T;   // 2.13: la sonda nell'impasto, se c'e'
     if (tt == null) continue;
     if (last != null && T != null) D += kT((T + tt) / 2) * Math.min(1, (r.t - last) / 3600e3);
     T = tt; last = r.t;
@@ -151,7 +151,7 @@ export function doseStats(rows, vol0, start, offset = 0) {
   if (pts.length < 20 || !(vol0 > 0)) return null;
   let T = null, last = null, D = offset; const seq = [];
   for (const r of pts) {
-    const tt = finite(r.ti) ? r.ti : finite(r.tg) ? r.tg : T;
+    const tt = finite(r.tp) ? r.tp : finite(r.ti) ? r.ti : finite(r.tg) ? r.tg : T;   // 2.13: la sonda nell'impasto, se c'e'
     if (tt != null) { if (last != null && T != null) D += kT((T + tt) / 2) * Math.min(1, (r.t - last) / 3600e3); T = tt; last = r.t; }
     if (finite(r.vol) && r.vol > 0) { const v = r.vol / vol0; if (v > 0.6 && v < 3.3) seq.push({ t: r.t, v, D }); }
   }
@@ -252,4 +252,96 @@ export function densityK(runs) {
 }
 export function volumeSuggerito(S, R, idr, k = 1) {
   const d = doughMass(S, R, idr); return d.M / (rhoAdditive(S, R, idr) * k);
+}
+
+// ---------------------------------------------------------------- consigliere di rinfresco (2.13)
+// Basato su: Landis et al., eLife/PMC8117929 (rinfreschi troppo frequenti selezionano specie veloci e inibiscono i lieviti lenti; l'acido accumulato oltre
+// una finestra ottimale inibisce il lievito; l'acido acetico inibisce il lievito piu' del lattico; il freddo 4-15 C favorisce eterofermentanti/acetico e riduce la lievitazione);
+// Minervini et al., AEM 2011 (a 37 C con rinfresco ogni 24 h i lieviti quasi spariscono; a 23-30 C restano stabili); MDPI Fermentation 2026, 12, 388
+// (rinfreschi a 7 C riducono i batteri lattici e l'attivita'; a 15 C migliorano alcune caratteristiche); Gobbetti et al. 2020 (quoziente di fermentazione < 5, lattici >= 1e8, lieviti >= 1e6 UFC/g).
+// I numeri esatti (quante ore, quale temperatura) nella letteratura non ci sono: qui sono soglie prudenti, da calibrare sui tuoi cicli.
+export const FONTI_RINFRESCO = [
+  ['Landis et al. 2021, la comunita\' microbica del lievito madre (eLife, PMC8117929)', 'https://pmc.ncbi.nlm.nih.gov/articles/PMC8117929/'],
+  ['Temperatura e tempo di rinfresco sulla microbiota (Appl. Environ. Microbiol.)', 'https://journals.asm.org/doi/10.1128/aem.02470-10'],
+  ['Fermentazione e conservazione al freddo di un lievito madre di tipo I (Fermentation 2026)', 'https://www.mdpi.com/2311-5637/12/8/388'],
+  ['Trent\'anni di conoscenze sulla fermentazione del lievito madre (revisione sistematica)', 'https://www.researchgate.net/publication/347822146_Thirty_years_of_knowledge_on_sourdough_fermentation_A_systematic_review'],
+];
+export const T_CALDO = 23.5, T_FREDDO = 18, T_MIN_MANT = 12, T_MAX_LIEVITI = 30;
+const tCiclo = (r) => (finite(r.tGrow) ? r.tGrow : r.tMean);
+export function cicliValidi(runs) {
+  return runs.filter((r) => r.status === 'done' && !['problema_tecnico', 'annullata'].includes(r.outcome) && finite(r.peakV)).sort((a, b) => a.start - b.start);
+}
+export function serieCalda(runs) {                 // quanti cicli caldi di fila alla fine dello storico
+  const c = cicliValidi(runs); let n = 0;
+  for (let i = c.length - 1; i >= 0; i--) { const t = tCiclo(c[i]); if (finite(t) && t >= T_CALDO) n++; else break; }
+  return n;
+}
+// stato del lievito dall'ultimo ciclo e dai precedenti
+export function statoLievito(runs) {
+  const c = cicliValidi(runs), last = c[c.length - 1];
+  if (!last) return { code: 'nuovo', label: 'Nessun ciclo concluso', detail: 'Servono almeno 2–3 cicli per giudicare la salute del lievito.', last: null, c };
+  const prev = c.slice(-5, -1), d13 = (r) => r.dose && finite(r.dose.d13) ? r.dose.d13 : null;
+  const base = prev.map(d13).filter((x) => x != null), lag = d13(last);
+  const lagRatio = lag != null && base.length ? lag / median(base) : null;
+  const trend3 = c.slice(-3).map(d13).filter((x) => x != null);
+  const slowing = trend3.length === 3 && trend3[2] > trend3[1] * 1.08 && trend3[1] > trend3[0] * 1.08;
+  const acid = last.smell === 'aceto' || last.outcome === 'acidita';
+  const alcol = last.smell === 'alcol';
+  const weak = last.peakV < 2.0 || last.outcome === 'poco_sviluppato' || (lagRatio != null && lagRatio > 1.25);
+  const code = acid ? 'acido' : alcol ? 'affamato' : weak ? 'debole' : slowing ? 'rallenta' : 'forma';
+  const label = { acido: 'Troppo acido (tendenza acetica)', affamato: 'Affamato / oltre il punto', debole: 'Poco vigoroso', rallenta: 'In rallentamento', forma: 'In forma' }[code];
+  const det = [`ultimo ciclo: picco ×${last.peakV.toFixed(2)}`];
+  if (lag != null) det.push(`latenza ${lag.toFixed(1)} h-eq a ×1,3${lagRatio != null ? ` (${lagRatio >= 1 ? '+' : ''}${Math.round((lagRatio - 1) * 100)}% rispetto ai precedenti)` : ''}`);
+  if (last.smell) det.push(`odore: ${({ yogurt: 'yogurt', aceto: 'aceto', alcol: 'alcol/solvente', neutro: 'neutro' })[last.smell] || last.smell}`);
+  return { code, label, detail: det.join(' · '), last, c, lag, lagRatio, slowing, nWarm: serieCalda(runs) };
+}
+// consiglio: cosa fare nel prossimo rinfresco
+export function consiglia(runs, cal) {
+  const st = statoLievito(runs), nW = st.nWarm || 0;
+  const best = st.c.length ? [...st.c].sort((a, b) => b.peakV - a.peakV)[0] : null;
+  const Rb = best ? best.ratio : 2, idrL = st.last ? st.last.idr : 45;
+  const mk = (tipo, titolo, R, idr, T, motivi, quando) => {
+    const cur = cal ? predictCurve(cal, R, idr, T) : null;
+    return { tipo, titolo, R, idr, T, ore: cur && Number.isFinite(cur.readyH) ? cur.readyH : null, motivi, quando, stato: st };
+  };
+  const QUANDO_STD = 'nella fascia «plateau»: la velocità di crescita scende sotto il 50% del massimo e il volume non è ancora sceso (non aspettare il crollo).';
+  if (st.code === 'nuovo') return mk('avvio', 'Rinfresco di avvio', 2, 45, 27, ['Non ci sono ancora cicli conclusi: 1 : 2 a 27 °C è un buon punto di partenza per misurare la curva.'], QUANDO_STD);
+  if (st.code === 'acido')
+    return mk('riequilibrio', 'Riequilibrio: diluisci l\'acido', 4, Math.min(55, idrL + 5), 28, [
+      'L\'ultimo ciclo è acido (odore di aceto o esito «troppo acido»): l\'acido acetico inibisce il lievito più di quello lattico.',
+      'Rinfresco più diluito (1 : 4) per togliere acido, un po\' più idratato e a 28 °C: caldo moderato e tempi brevi favoriscono i lattici e i lieviti, il freddo e le fermentazioni lunghe l\'acetico.',
+      'Non andare oltre 30 °C: a 37 °C con rinfreschi ogni 24 h i lieviti quasi spariscono.'], 'prima del plateau: al 70% circa della velocità massima, per non accumulare altro acido.');
+  if (st.code === 'affamato')
+    return mk('anticipo', 'Rinfresco più presto', 3, idrL, 27, [
+      'Odore di alcol/solvente: il lievito resta senza cibo e produce etanolo sotto stress acido.',
+      'Rinfresca prima (non oltre il picco) e con un po\' più di farina (1 : 3).'], 'al 70% circa della velocità massima, prima del plateau.');
+  if (nW >= 3)
+    return mk('mantenimento', 'Rinfresco di riposo al freddo', 3, idrL, 15, [
+      `Hai fatto ${nW} rinfreschi al caldo di fila: rinfreschi frequenti selezionano i microbi più veloci e inibiscono i lieviti lenti, e il lievito resta stressato.`,
+      'Un ciclo più lento e diluito (1 : 3) a 15 °C lo riposa. Nei dati citati i rinfreschi a 15 °C hanno dato buoni risultati, quelli a 7 °C hanno ridotto i batteri lattici e l\'attività.',
+      `Non scendere sotto ${T_MIN_MANT} °C (sotto è solo blocco, non rinfresco). Al ciclo dopo torna a 26–28 °C.`], QUANDO_STD);
+  if (st.code === 'debole')
+    return mk('recupero', 'Recupero del vigore', Rb >= 1.5 ? Rb : 2, idrL, 27, [
+      'L\'ultimo ciclo è poco vigoroso (picco basso o latenza più lunga dei precedenti).',
+      'Rinfresca al plateau (non prima: serve che i lieviti abbiano ripopolato) a 26–28 °C, con il rapporto che ti ha dato il picco migliore finora.',
+      'Evita il freddo finché non doppia di nuovo con regolarità.'], QUANDO_STD);
+  if (st.code === 'rallenta')
+    return mk('riposo', 'Un ciclo di riposo', 3, idrL, 18, [
+      'La latenza cresce da tre cicli: il lievito sta perdendo energia.',
+      'Un ciclo più lento a 18 °C con rinfresco 1 : 3 lo riequilibra prima che il calo diventi un problema.'], QUANDO_STD);
+  // in forma: alterna produzione calda e riposo
+  const ultimoFreddo = st.last && tCiclo(st.last) < T_FREDDO;
+  return mk('produzione', ultimoFreddo ? 'Ciclo caldo di produzione' : 'Ciclo di produzione', ultimoFreddo ? 1.5 : Math.min(2, Rb), idrL, 27, [
+    'Il lievito è in forma: continua con il rapporto che ti rende meglio, a 26–28 °C.',
+    nW === 2 ? 'Questo è il terzo caldo di fila: poi il prossimo sarà un ciclo di riposo.' : `Cicli caldi di fila: ${nW}. Dopo tre, il programma ti propone un ciclo di riposo a 15 °C.`], QUANDO_STD);
+}
+// giudizio sulla scelta fatta dall'utente nel modulo «Nuovo rinfresco»
+export function giudicaScelta(runs, R, idr, T) {
+  const out = [], nW = serieCalda(runs), st = statoLievito(runs);
+  if (Number.isFinite(T) && T >= T_CALDO && nW >= 3) out.push(['warn', `Hai già fatto ${nW} rinfreschi al caldo di fila: un altro molto probabilmente non è la strada giusta (rinfreschi frequenti stressano il lievito e inibiscono i lieviti lenti). Il consiglio è un ciclo di riposo a 15 °C. Puoi procedere, ma la scelta è tua.`]);
+  if (Number.isFinite(T) && T < T_MIN_MANT) out.push(['warn', `Sotto ${T_MIN_MANT} °C il lievito non si rinfresca: si blocca. Va bene per conservarlo, non per un rinfresco.`]);
+  if (Number.isFinite(T) && T > T_MAX_LIEVITI) out.push(['warn', 'Oltre 30 °C i lieviti soffrono: a 37 °C con rinfreschi ogni 24 h sono quasi scomparsi.']);
+  if (Number.isFinite(T) && T < T_FREDDO && st.code && ['debole', 'acido', 'affamato'].includes(st.code)) out.push(['warn', 'Il lievito è debole o acido: un rinfresco al freddo ora lo indebolisce ancora. Prima un ciclo caldo (26–28 °C) con rinfresco più diluito.']);
+  if (R && R < 1) out.push(['warn', 'Rapporto con poco lievito: la latenza si allunga e dà più spazio ai batteri.']);
+  return out;
 }
